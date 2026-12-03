@@ -93,3 +93,30 @@ XP 安装本身在 TCG 下要 20~40 分钟，中途宿主机休眠导致容器�
   `ffi` 的汇编调用桩按 64 位寄存器 ABI 写，需要单独的 386 桩。
 - **XP 环境限制**：`internal/download`（XP 虚拟机出不了外网，`TestGetSizes` 超时）、
   `cmd/mygo`/`internal/nativegen`/`internal/i18ngen`（测试需要本机有 Go 工具链与源码树）。
+
+## 环境备份
+
+装好系统的 XP 环境可以整体打包，换机器或沙箱重来也能原地复活：
+
+```bash
+cd docker/xp
+./backup/export.sh              # 全量（含安装光盘）
+./backup/export.sh --no-iso     # 系统盘已装好时足够
+```
+
+| 文件 | 大小 | 内容 |
+| --- | --- | --- |
+| `xp-disk.tar.gz` | 823 MB | XP 系统盘，核心；丢了就得重装系统 |
+| `xp-iso.tar.gz` | 548 MB | XP SP3 安装光盘，仅重装时需要 |
+| `xp-config.tar.gz` | 9.6 MB | compose / Dockerfile / oem / 批处理 / 文档 |
+
+`storage/data.img` 是 8 GiB 稀疏镜像，实际只占 1.9 GiB。打包必须带
+`tar --sparse`，否则会写出 8 GiB 零填充；拷贝同理（`rsync -S`、`cp --sparse=always`）。
+
+验证过两件事：解压出的 `data.img` 与源文件 SHA-256 逐字节一致；用该盘冷启动
+`docker compose up -d`，QEMU TCG 下约 3 分钟进入桌面
+（见 [`docker/xp/backup/restored-desktop.jpg`](../docker/xp/backup/restored-desktop.jpg)）。
+
+备份包共 1.4 GB，不进 git：`docker/xp/dist/` 已在 `.gitignore` 中排除，
+只有 `docker/xp/backup/` 的脚本和说明随仓库走，保证恢复逻辑与代码同版本。
+恢复步骤见 [`docker/xp/backup/RESTORE.md`](../docker/xp/backup/RESTORE.md)。

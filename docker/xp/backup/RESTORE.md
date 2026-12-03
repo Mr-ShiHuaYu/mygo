@@ -68,6 +68,33 @@ cd mygo/docker/xp
 结果写在 `Z:\test-results\summary.txt`，宿主侧对应
 `docker/xp/shared/test-results/summary.txt`。
 
+## 当前这份备份
+
+2026-12-04 生成，位于 `docker/xp/dist/`：
+
+| 文件 | 大小 | SHA-256 |
+| --- | --- | --- |
+| `xp-disk.tar.gz` | 823 MB | `3248935731fc89de1b6240d7b6f2c852ec37b15b2646491463b3ded4b226d34a` |
+| `xp-iso.tar.gz` | 548 MB | `228b088a2ac605b5908fc8ba5c08537ae80a8f58b4b3b9462b97e8d752fc27a6` |
+| `xp-config.tar.gz` | 9.6 MB | `b6e3f78ebd9781cb65fb34414512bf42b24012ad6b3af8d1cad15335716b3ef9` |
+
+这份备份验证过两件事：
+
+1. **逐字节一致**：`xp-disk.tar.gz` 解压后 `data.img` 的 SHA-256 与源文件相同
+   （`c02ef8e6164fac767ea83460b7d5d40b290d3f77d5c14838668a99bad331f785`），
+   且稀疏属性保留——表观 8 GiB，磁盘实际占用 1.7 GiB。
+2. **能真的开机**：用这份系统盘 `docker compose build && up -d` 冷启动，
+   QEMU TCG 下约 3 分钟进桌面：
+
+   ![恢复后的 XP 桌面](restored-desktop.jpg)
+
+拉取 `dockurr/windows:6.04` 时若遇到 Docker Hub 的 TLS 超时，可先走镜像加速器：
+
+```bash
+docker pull mirror.ccs.tencentyun.com/dockurr/windows:6.04
+docker tag  mirror.ccs.tencentyun.com/dockurr/windows:6.04 dockurr/windows:6.04
+```
+
 ## 长期保存
 
 备份包是本仓库之外的大文件（数百 MB），不适合进 git。建议：
