@@ -395,7 +395,7 @@ var awaitComposition = func() {
 	start := time.Now()
 	done := make(chan struct{})
 	go func() {
-		procDwmFlush.Call()
+		dwmFlushCalls()
 		close(done)
 	}()
 	timer := time.NewTimer(revealMost)
@@ -473,7 +473,7 @@ func (s *surface) RefreshRate() float64 {
 // and WM_PAINT comes as soon as one is asked for, so the content holds
 // them to the refreshes with it (platform.RefreshSurface). It is called
 // off the main thread.
-func (s *surface) AwaitRefresh() { procDwmFlush.Call() }
+func (s *surface) AwaitRefresh() { dwmFlushCalls() }
 
 var _ platform.RefreshSurface = (*surface)(nil)
 
