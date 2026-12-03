@@ -984,7 +984,7 @@ func TestPinchSurface(hwnd uintptr, x, y, scale float64) (float64, bool) {
 func TestMaximizedRects(hwnd uintptr) (window, shown, client, monitor, work [4]int32, zoomed bool) {
 	var r, s, c rect
 	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
-	procDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s))
+	dwmGetAttr(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s))
 	procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&c)))
 	var origin point
 	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))

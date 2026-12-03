@@ -313,7 +313,7 @@ var uncloakAfter = time.Second
 // cloak keeps the window out of sight until uncloak.
 func (s *surface) cloak() {
 	on := int32(1)
-	hr, _, _ := procDwmSetWindowAttribute.Call(s.w.hwnd, dwmwaCloak, uintptr(unsafe.Pointer(&on)), unsafe.Sizeof(on))
+	hr, _, _ := dwmSetAttr(s.w.hwnd, dwmwaCloak, uintptr(unsafe.Pointer(&on)), unsafe.Sizeof(on))
 	s.cloaked = hr == 0
 }
 
@@ -323,7 +323,7 @@ func (s *surface) uncloak() {
 		return
 	}
 	off := int32(0)
-	hr, _, _ := procDwmSetWindowAttribute.Call(s.w.hwnd, dwmwaCloak, uintptr(unsafe.Pointer(&off)), unsafe.Sizeof(off))
+	hr, _, _ := dwmSetAttr(s.w.hwnd, dwmwaCloak, uintptr(unsafe.Pointer(&off)), unsafe.Sizeof(off))
 	if !failed(hr) {
 		s.cloaked = false
 		procKillTimer.Call(s.hwnd, timerUncloak)

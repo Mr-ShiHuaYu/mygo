@@ -755,7 +755,7 @@ func (b *Backend) applyWindowTheme(w *window) {
 	if b.isDark() {
 		dark = 1
 	}
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), 4)
+	dwmSetAttr(w.hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), 4)
 	if w.caption != nil {
 		w.caption.paint()
 	}

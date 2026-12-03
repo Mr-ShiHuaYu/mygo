@@ -37,6 +37,9 @@ type dibSection struct {
 // (IShellItemImageFactory, without thumbnails), as Windows draws it for
 // size by size pixels.
 func (shell) FileIcon(path string, size int) ([]byte, error) {
+	if !xpDWM {
+		return nil, fmt.Errorf("mygo: shell item icons are unavailable on Windows XP")
+	}
 	var factory uintptr
 	if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(path))), 0, uintptr(unsafe.Pointer(&iidIShellItemImageFactory)), uintptr(unsafe.Pointer(&factory))); failed(r) || factory == 0 {
 		return nil, hresultError(fmt.Sprintf("finding %q", path), r)

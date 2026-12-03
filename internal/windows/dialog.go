@@ -333,10 +333,10 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 			dir, name = filepath.Dir(defaultPath), filepath.Base(defaultPath)
 		}
 		var folder uintptr
-		if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(dir))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); !failed(r) && folder != 0 {
+		if xpDWM { if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(dir))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); !failed(r) && folder != 0 {
 			comCall(dlg, fdSetFolder, folder)
 			release(folder)
-		}
+		} }
 		if name != "" {
 			comCall(dlg, fdSetFileName, uintptr(unsafe.Pointer(u16(name))))
 		}

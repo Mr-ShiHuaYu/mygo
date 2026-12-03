@@ -143,6 +143,9 @@ func trashItem(path string) (string, error) {
 			return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: it is larger than the recycle bin (%d MB)", path, capacity)
 		}
 	}
+	if !xpDWM {
+		return "", fmt.Errorf("mygo: recycle bin is unavailable on Windows XP")
+	}
 	trashSinkOnce.Do(initTrashSink)
 	var item uintptr
 	if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(path))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&item))); failed(r) || item == 0 {

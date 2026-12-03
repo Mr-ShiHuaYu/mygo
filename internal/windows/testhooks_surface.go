@@ -438,7 +438,7 @@ func TestWindowPixelsUnderSurface(hwnd uintptr) (off string, ok bool) {
 func TestCloaked(hwnd uintptr) (cloaked, drawn bool) {
 	const dwmwaCloaked = 14
 	var v uint32
-	procDwmGetWindowAttribute.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&v)), unsafe.Sizeof(v))
+	dwmGetAttr(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&v)), unsafe.Sizeof(v))
 	s := surfaceByHandle(hwnd)
 	return v != 0, s != nil && s.drawn
 }
@@ -493,17 +493,17 @@ func TestUndrawnCloaked() (n int, cloaked bool) {
 func TestWindowEdges(hwnd uintptr) (edges [4][3]uint8, in int32, ok bool) {
 	const dwmwaVisibleFrameBorderThickness = 37
 	var s rect
-	if hr, _, _ := procDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s)); hr != 0 || s.Right <= s.Left || s.Bottom <= s.Top {
+	if hr, _, _ := dwmGetAttr(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s)); hr != 0 || s.Right <= s.Left || s.Bottom <= s.Top {
 		return edges, 0, false
 	}
 	if windows11() {
 		in = 1
 		var t uint32
-		if hr, _, _ := procDwmGetWindowAttribute.Call(hwnd, dwmwaVisibleFrameBorderThickness, uintptr(unsafe.Pointer(&t)), unsafe.Sizeof(t)); hr == 0 {
+		if hr, _, _ := dwmGetAttr(hwnd, dwmwaVisibleFrameBorderThickness, uintptr(unsafe.Pointer(&t)), unsafe.Sizeof(t)); hr == 0 {
 			in = int32(t)
 		}
 	}
-	procDwmFlush.Call()
+	dwmFlushCalls()
 	screen, _, _ := procGetDC.Call(0)
 	defer procReleaseDC.Call(0, screen)
 	x, y := (s.Left+s.Right)/2, (s.Top+s.Bottom)/2

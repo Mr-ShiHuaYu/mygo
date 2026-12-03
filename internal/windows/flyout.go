@@ -40,7 +40,7 @@ var procMonitorFromRect = user32.NewProc("MonitorFromRect")
 // casts the shadow of its menus, square, along the right and bottom edges.
 func (w *window) roundFlyout() {
 	pref := int32(dwmwcpRound)
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
+	dwmSetAttr(w.hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
 }
 
 // flyoutStyles returns the styles of a flyout's window.

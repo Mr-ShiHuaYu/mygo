@@ -328,7 +328,14 @@ func (b *Backend) menuFace(dpi int) menuFonts {
 	ncm.Size = uint32(unsafe.Sizeof(ncm))
 	lf := logFont{Height: -toPx(12, dpi), Weight: 400}
 	copy(lf.FaceName[:], utf16z("Segoe UI"))
-	if r, _, _ := procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi)); r != 0 {
+	var got uintptr
+	if xpDWM {
+		got, _, _ = procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi))
+	} else {
+		// Windows XP has no per-DPI variant; the classic SPI reads the menu font.
+		got, _, _ = procSystemParametersInfoW.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0)
+	}
+	if got != 0 {
 		lf = ncm.MenuFont
 	}
 	segoe := strings.EqualFold(string(utf16Decode(lf.FaceName[:])), "Segoe UI")
@@ -1060,8 +1067,8 @@ func menuHook(code, wp, lp uintptr) uintptr {
 // with the corners of WinUI's menus (OverlayCornerRadius, 8 pixels).
 func roundMenu(hwnd uintptr, border uint32) {
 	pref := int32(dwmwcpRound)
-	procDwmSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
-	procDwmSetWindowAttribute.Call(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&border)), 4)
+	dwmSetAttr(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
+	dwmSetAttr(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&border)), 4)
 	if style, _, _ := procGetClassLongPtrW.Call(hwnd, gclStyle); style&csDropShadow != 0 {
 		procSetClassLongPtrW.Call(hwnd, gclStyle, style&^csDropShadow)
 	}
@@ -1226,9 +1233,9 @@ func setMenuGlass(hwnd uintptr, on, dark bool) {
 			d = 1
 		}
 	}
-	procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&d)), 4)
-	procDwmExtendFrameIntoClientArea.Call(hwnd, uintptr(unsafe.Pointer(&m)))
-	procDwmSetWindowAttribute.Call(hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
+	dwmSetAttr(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&d)), 4)
+	dwmExtendFrame(hwnd, uintptr(unsafe.Pointer(&m)))
+	dwmSetAttr(hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
 	activateMenuFrame(hwnd, on)
 }
 

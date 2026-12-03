@@ -81,6 +81,10 @@ type reasonContext struct {
 }
 
 func (p power) KeepAwake(display bool, reason string) func() {
+	if !xpDWM {
+		// Power Request APIs are Vista+; Windows XP cannot keep the display awake.
+		return nil
+	}
 	const (
 		contextSimpleString = 0x1
 		requestDisplay      = 0 // PowerRequestDisplayRequired

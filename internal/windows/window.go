@@ -433,7 +433,7 @@ func (w *window) fitStyle() {
 	if w.roundsCorners(resizable) {
 		pref = dwmwcpRound
 	}
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
+	dwmSetAttr(w.hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
 	procSetWindowPos.Call(w.hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged)
 }
 
@@ -998,7 +998,7 @@ func (w *window) fitWorkArea() {
 	}
 	var r, shown rect
 	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
-	if procDwmGetWindowAttribute.Call(w.hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&shown)), unsafe.Sizeof(shown)); shown.Right <= shown.Left {
+	if dwmGetAttr(w.hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&shown)), unsafe.Sizeof(shown)); shown.Right <= shown.Left {
 		shown = r
 	}
 	mon, _, _ := procMonitorFromWindow.Call(w.hwnd, monitorDefaultToNearest)
@@ -1063,7 +1063,7 @@ func (w *window) plainCaption() {
 		return
 	}
 	none := uint32(dwmColorNone)
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaCaptionColor, uintptr(unsafe.Pointer(&none)), 4)
+	dwmSetAttr(w.hwnd, dwmwaCaptionColor, uintptr(unsafe.Pointer(&none)), 4)
 }
 
 // frameCalcSize removes the title bar of windows without a caption.
@@ -1690,7 +1690,7 @@ func (w *window) SetHasShadow(v bool) {
 	if v && w.frameBorder() == 0 {
 		m.Top = 1 // a frame the size of a pixel brings the shadow back
 	}
-	procDwmExtendFrameIntoClientArea.Call(w.hwnd, uintptr(unsafe.Pointer(&m)))
+	dwmExtendFrame(w.hwnd, uintptr(unsafe.Pointer(&m)))
 }
 
 // Transparent web overlays keep native sizing borders for hit testing, but a
@@ -1708,7 +1708,7 @@ func (w *window) applyTransparentFramePolicy() {
 		policy = 1 // DWMNCRP_DISABLED
 	}
 	const dwmwaNCRenderingPolicy = 2
-	hr, _, _ := procDwmSetWindowAttribute.Call(w.hwnd, dwmwaNCRenderingPolicy, uintptr(unsafe.Pointer(&policy)), 4)
+	hr, _, _ := dwmSetAttr(w.hwnd, dwmwaNCRenderingPolicy, uintptr(unsafe.Pointer(&policy)), 4)
 	if failed(hr) {
 		log.Print(hresultError("setting the transparent window frame policy", hr))
 	}
@@ -1788,7 +1788,7 @@ func (w *window) SetVibrancy(material string) {
 	w.applyTransparentFramePolicy()
 	backdrop := backdropFor(material)
 	w.extendGlass(true)
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
+	dwmSetAttr(w.hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
 	if material == "" && w.captionless() && w.shadow {
 		w.SetHasShadow(true)
 	}
@@ -1813,7 +1813,7 @@ func (w *window) extendGlass(always bool) {
 		return
 	}
 	w.glass = m
-	procDwmExtendFrameIntoClientArea.Call(w.hwnd, uintptr(unsafe.Pointer(&m)))
+	dwmExtendFrame(w.hwnd, uintptr(unsafe.Pointer(&m)))
 }
 
 // glassFromBottom reports a window whose frame extends from the bottom
