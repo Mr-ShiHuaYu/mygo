@@ -1,4 +1,4 @@
-//go:build !((darwin || linux || windows) && (amd64 || arm64 || 386))
+//go:build !((darwin || linux) && (amd64 || arm64 || 386) || windows && (amd64 || arm64))
 
 package ffi
 

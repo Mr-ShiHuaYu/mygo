@@ -44,6 +44,12 @@ func modelOf(name string, svc any) Service {
 
 func generate(t *testing.T) string {
 	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		// The generator asks the go command for the directories of
+		// packages it cannot reach through program counters, and reads
+		// their comments and constants from there.
+		t.Skip("no Go toolchain to read package sources from:", err)
+	}
 	tasks := modelOf("Tasks", &fixture.Tasks{})
 	for i, m := range tasks.Methods {
 		if m.Name == "Watch" {

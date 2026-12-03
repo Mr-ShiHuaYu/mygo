@@ -1,4 +1,4 @@
-//go:build windows && (amd64 || arm64 || 386)
+//go:build windows && (amd64 || arm64)
 
 package ffi
 

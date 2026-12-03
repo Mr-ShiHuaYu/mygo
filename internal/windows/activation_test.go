@@ -140,6 +140,11 @@ func TestSurfaceEatActivationRelease(t *testing.T) {
 }
 
 func TestSyncWebViewEnabled(t *testing.T) {
+	if !webViewBuilt {
+		// Windows XP has no WebView2 at all, so there is no child of one
+		// to disable while the window is inactive.
+		t.Skip("WebView2 is not built here")
+	}
 	registerClasses()
 	b := &Backend{
 		windows:      map[uintptr]*window{},

@@ -103,6 +103,9 @@ func uiImporter(t *testing.T) types.Importer {
 	t.Helper()
 	out, err := exec.Command("go", "list", "-export", "-f", "{{.Export}}", uiPath).Output()
 	if err != nil {
+		if _, lookErr := exec.LookPath("go"); lookErr != nil {
+			t.Skip("no Go toolchain for export data:", lookErr)
+		}
 		t.Fatal("export data of package ui:", err)
 	}
 	export := strings.TrimSpace(string(out))

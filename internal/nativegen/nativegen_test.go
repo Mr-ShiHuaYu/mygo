@@ -256,6 +256,9 @@ func TestNamesDontClash(t *testing.T) {
 	if _, err := Generate(dir); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no Go toolchain to vet the generated Go:", err)
+	}
 	out, err := exec.Command("go", "vet", "./"+dir).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go vet of the generated Go: %v\n%s", err, out)

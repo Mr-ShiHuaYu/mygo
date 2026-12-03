@@ -34,6 +34,16 @@ func TestMain(m *testing.M) {
 	}
 	switch os.Getenv("MYGO_FAKE_APP") {
 	case "":
+		// These tests build apps: they drive the Go toolchain, a C
+		// toolchain and the packaging tools (makensis, dpkg-deb, zig),
+		// none of which a Windows XP machine has. The CLI runs on the
+		// developer's machine; what runs on XP is the app it built.
+		if runtime.GOOS == "windows" && runtime.GOARCH == "386" {
+			if _, err := exec.LookPath("go"); err != nil {
+				fmt.Println("skipping: no Go toolchain on this machine:", err)
+				os.Exit(0)
+			}
+		}
 		os.Exit(m.Run())
 	case "run":
 		// Like an app mygo dev launched: run until SIGTERM.

@@ -143,6 +143,9 @@ func TestGoldenBuilds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program")
 	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no Go toolchain to build with:", err)
+	}
 	out, err := exec.Command("go", "vet", "./testdata/app").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go vet: %v\n%s", err, out)

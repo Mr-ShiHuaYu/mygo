@@ -77,8 +77,14 @@ func TestLayoutCacheSkipsOversizedParagraph(t *testing.T) {
 	s.eng = &stubEngine{}
 	p := Params{Text: "a small label"}
 	l := s.Layout(p)
-	large := s.Layout(Params{Text: strings.Repeat("x", maxLayoutBytes/32)})
-	if len(large.Runes) != maxLayoutBytes/32 || len(large.Lines) == 0 {
+	// A layout's bytes are its structures times its runes, so how many
+	// runes pass maxLargeLayoutBytes follows the architecture: 32-bit
+	// structures carry more of them under the same limit.
+	perRune := int(unsafe.Sizeof(Glyph{}) + unsafe.Sizeof(rune(0)) + unsafe.Sizeof(int(0)) +
+		2*(unsafe.Sizeof(float32(0))+unsafe.Sizeof(caretStop{})))
+	n := maxLargeLayoutBytes/perRune + maxLargeLayoutBytes/(perRune*8)
+	large := s.Layout(Params{Text: strings.Repeat("x", n)})
+	if len(large.Runes) != n || len(large.Lines) == 0 {
 		t.Fatal("oversized text did not lay out")
 	}
 	if len(s.layouts) != 1 || s.Layout(p) != l {

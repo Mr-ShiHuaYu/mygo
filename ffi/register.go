@@ -1,4 +1,9 @@
-//go:build (darwin || linux || windows) && (amd64 || arm64 || 386)
+// Windows on 386 is left out: syscall.SyscallN there reports only the low
+// word of a 64-bit return, so purego hands back garbage in the high one,
+// and a binding that returns wrong values is worse than none. Binding
+// reports ErrUnsupported there instead.
+//
+//go:build (darwin || linux) && (amd64 || arm64 || 386) || windows && (amd64 || arm64)
 
 package ffi
 
