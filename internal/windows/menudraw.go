@@ -876,7 +876,7 @@ const (
 	prfNonClient       = 0x0002
 	gclStyle           = ^uintptr(25) // -26
 	gcwAtom            = ^uintptr(31) // -32
-	gwlpWndProc        = ^uintptr(3)  // -4
+	gwlpWndProc        = -4           // GWLP_WNDPROC
 	menuClassAtom      = 0x8000       // #32768
 	csDropShadow       = 0x00020000
 	wsExLayoutRTL      = 0x00400000
@@ -893,6 +893,9 @@ var (
 	procCallNextHookEx      = user32.NewProc("CallNextHookEx")
 	procGetClassLongPtrW    = user32.NewProc("GetClassLongPtrW")
 	procSetClassLongPtrW    = user32.NewProc("SetClassLongPtrW")
+	// 32-bit Windows exports only the non-Ptr forms.
+	procGetClassLongW       = user32.NewProc("GetClassLongW")
+	procSetClassLongW       = user32.NewProc("SetClassLongW")
 	procCallWindowProcW     = user32.NewProc("CallWindowProcW")
 	procSaveDC              = gdi32.NewProc("SaveDC")
 	procRestoreDC           = gdi32.NewProc("RestoreDC")
@@ -1053,7 +1056,7 @@ func (b *Backend) hookMenus(on bool) {
 func menuHook(code, wp, lp uintptr) uintptr {
 	if int32(code) >= 0 {
 		if m := (*cwpStruct)(native(lp)); m.Message == wmCreate {
-			if atom, _, _ := procGetClassLongPtrW.Call(m.Hwnd, gcwAtom); atom == menuClassAtom {
+			if atom := classLong(m.Hwnd, gcwAtom); atom == menuClassAtom {
 				roundMenu(m.Hwnd, theBackend.menuPalette().border)
 				theBackend.subclassMenu(m.Hwnd)
 			}
@@ -1069,9 +1072,30 @@ func roundMenu(hwnd uintptr, border uint32) {
 	pref := int32(dwmwcpRound)
 	dwmSetAttr(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
 	dwmSetAttr(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&border)), 4)
-	if style, _, _ := procGetClassLongPtrW.Call(hwnd, gclStyle); style&csDropShadow != 0 {
-		procSetClassLongPtrW.Call(hwnd, gclStyle, style&^csDropShadow)
+	if style := classLong(hwnd, gclStyle); style&csDropShadow != 0 {
+		setClassLong(hwnd, gclStyle, style&^csDropShadow)
 	}
+}
+
+// classLong reads a window-class item, using GetClassLongW on 32-bit Windows
+// where GetClassLongPtrW does not exist.
+func classLong(hwnd, index uintptr) uintptr {
+	if has(procGetClassLongPtrW) {
+		r, _, _ := procGetClassLongPtrW.Call(hwnd, index)
+		return r
+	}
+	r, _, _ := procGetClassLongW.Call(hwnd, index)
+	return r
+}
+
+// setClassLong writes a window-class item on either word size.
+func setClassLong(hwnd, index, v uintptr) uintptr {
+	if has(procSetClassLongPtrW) {
+		r, _, _ := procSetClassLongPtrW.Call(hwnd, index, v)
+		return r
+	}
+	r, _, _ := procSetClassLongW.Call(hwnd, index, v)
+	return r
 }
 
 // subclassMenu subclasses a menu's window, being created, until it is
@@ -1080,7 +1104,7 @@ func (b *Backend) subclassMenu(hwnd uintptr) {
 	if b.menuWindows[hwnd] != nil {
 		return
 	}
-	old, _, _ := procSetWindowLongPtrW.Call(hwnd, gwlpWndProc, menuProcCallback())
+	old := setWindowLong(hwnd, gwlpWndProc, menuProcCallback())
 	if old == 0 {
 		return
 	}
@@ -1162,7 +1186,7 @@ func menuProc(hwnd, m, wp, lp uintptr) uintptr {
 			return 0
 		}
 	case wmNCDestroy:
-		procSetWindowLongPtrW.Call(hwnd, gwlpWndProc, mw.proc)
+		setWindowLong(hwnd, gwlpWndProc, mw.proc)
 		delete(b.menuWindows, hwnd)
 	}
 	return call()

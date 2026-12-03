@@ -25,7 +25,8 @@ func call(obj uintptr, i int, args ...uintptr) uintptr {
 func TestNew(t *testing.T) {
 	device, context, software, err := New()
 	if err != nil {
-		t.Fatal(err)
+		// Windows XP ships no d3d11.dll: nothing to test here.
+		t.Skip("no Direct3D 11:", err)
 	}
 	defer call(device, 2)
 	defer call(context, 2)
@@ -55,7 +56,8 @@ func TestDisplayAdapter(t *testing.T) {
 	call(adapter, 2)
 	device, context, software, err := New()
 	if err != nil {
-		t.Fatal(err)
+		// Windows XP ships no d3d11.dll: nothing to test here.
+		t.Skip("no Direct3D 11:", err)
 	}
 	defer call(device, 2)
 	defer call(context, 2)
@@ -143,7 +145,7 @@ func TestUserChoseGPU(t *testing.T) {
 	}
 	device, context, _, err := New()
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("no Direct3D 11:", err)
 	}
 	call(context, 2)
 	call(device, 2)

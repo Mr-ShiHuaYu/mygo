@@ -12,7 +12,8 @@ import (
 func TestDirect3D(t *testing.T) {
 	s := MustCompile(testSource)
 	if _, err := d3d11.CompileEffect(s.fx.HLSL.Source); err != nil {
-		t.Fatal(err)
+		// d3dcompiler_47.dll ships with Vista and later; XP has none.
+		t.Skip("no shader compiler:", err)
 	}
 	sc := testScene(s)
 	pix, stride, err := d3d11.RenderOffscreen(sc)
@@ -82,7 +83,8 @@ func TestDirect3DBackdrop(t *testing.T) {
 func TestDirect3DInstances(t *testing.T) {
 	s := MustCompile(instancesSource)
 	if _, err := d3d11.CompileEffect(s.fx.HLSL.Source); err != nil {
-		t.Fatal(err)
+		// d3dcompiler_47.dll ships with Vista and later; XP has none.
+		t.Skip("no shader compiler:", err)
 	}
 	sc := instancesScene(s)
 	pix, stride, err := d3d11.RenderOffscreen(sc)

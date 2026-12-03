@@ -123,7 +123,14 @@ func (f *fakeApp) serve(t *testing.T) string {
 	path := filepath.Join(dir, "app.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {
-		t.Fatal(err)
+		// Windows XP has no AF_UNIX: listen on a loopback port instead, as
+		// a phone on a cable does (MYGO_AUTOMATION=tcp:...). The protocol
+		// is what these tests cover, not the transport.
+		if l, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		f.accept(t, l)
+		return "tcp:" + l.Addr().String()
 	}
 	f.accept(t, l)
 	return path

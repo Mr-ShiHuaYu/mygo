@@ -150,7 +150,8 @@ func openSingleInstanceLock(path string) (*os.File, error) {
 // forwardToFirstInstance hands msg to the instance listening at path,
 // reporting whether one took it.
 func forwardToFirstInstance(path string, msg []byte) bool {
-	conn, err := net.DialTimeout("unix", path, time.Second)
+	network, addr := secondInstanceAddr(path)
+	conn, err := net.DialTimeout(network, addr, time.Second)
 	if err != nil {
 		return false
 	}
@@ -199,8 +200,11 @@ func readSecondInstance(conn net.Conn) (secondInstanceMessage, error) {
 // by an instance that crashed. singleInstance is locked.
 func listenSecondInstances() {
 	path := singleInstance.path
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	network, addr := secondInstanceAddr(path)
+	if network == "unix" {
+		_ = os.Remove(path)
+	}
+	ln, err := net.Listen(network, addr)
 	if err != nil {
 		// Later instances wait for this one to exit.
 		log.Printf("mygo: later instances cannot hand their command line over: %v (RequestSingleInstanceLock)", err)
@@ -209,7 +213,9 @@ func listenSecondInstances() {
 	// The socket file is removed on quit, and only if it is still ours:
 	// an instance of an older MyGo, which takes no lock, may have
 	// replaced it.
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false)
+	}
 	singleInstance.socket, _ = os.Stat(path)
 	singleInstance.listener = ln
 	go acceptSecondInstances(ln)

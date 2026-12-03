@@ -83,6 +83,7 @@ echo @echo off > "%USERPROFILE%\Start Menu\Programs\Startup\mygo-retest.bat"
 echo if exist \\host.lan\Data\run.bat call \\host.lan\Data\run.bat >> "%USERPROFILE%\Start Menu\Programs\Startup\mygo-retest.bat"
 echo if exist Z:\run.bat call Z:\run.bat >> "%USERPROFILE%\Start Menu\Programs\Startup\mygo-retest.bat"
 
-if "!STATUS!"=="PASS" shutdown -s -t 20
+REM No shutdown here: the host drives the run, and a reboot would start the
+REM whole suite again on the next boot.
 
 endlocal

@@ -458,7 +458,7 @@ func (w *window) placeInitially() {
 	var dpi int
 	var work rect
 	if o.Center {
-		mon, _, _ := procMonitorFromPoint.Call(0, monitorDefaultToPrimary)
+		mon := monitorFromPoint(0, 0, monitorDefaultToPrimary)
 		dpi, work = monitorDPI(mon), monitorWorkArea(mon)
 		p = platform.Rect{Width: int(toPx(o.Width, dpi)), Height: int(toPx(o.Height, dpi))}
 	} else {
@@ -554,9 +554,7 @@ func (w *window) addFrame(r *rect, menu uintptr, dpi int) {
 
 // monitorAt returns the monitor at x, y in pixels, or the nearest.
 func monitorAt(x, y int) uintptr {
-	pt := uintptr(uint32(int32(x))) | uintptr(uint32(int32(y)))<<32
-	m, _, _ := procMonitorFromPoint.Call(pt, monitorDefaultToNearest)
-	return m
+	return monitorFromPoint(int32(x), int32(y), monitorDefaultToNearest)
 }
 
 func monitorDPI(mon uintptr) int {

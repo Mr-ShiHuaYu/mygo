@@ -378,7 +378,7 @@ func TestSurfacePixel(hwnd uintptr, x, y float64) (r, g, b uint8, ok bool) {
 	if s == nil {
 		return 0, 0, 0, false
 	}
-	dwmapi.NewProc("DwmFlush").Call()
+	dwmFlushCalls()
 	scale := float64(s.dpi()) / 96
 	pt := point{int32(math.Round(x * scale)), int32(math.Round(y * scale))}
 	procClientToScreen.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))

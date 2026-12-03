@@ -18,7 +18,8 @@ const testEffect = "float4 effect(float2 p, Effect e) { return float4(e.p0.rgb, 
 func TestEffectCache(t *testing.T) {
 	want, err := CompileEffect(testEffect)
 	if err != nil {
-		t.Fatal(err)
+		// d3dcompiler_47.dll ships with Vista and later; XP has none.
+		t.Skip("no shader compiler:", err)
 	}
 	dir := t.TempDir()
 	c := &effectCache{byKey: map[string]*effectEntry{}, dir: dir}

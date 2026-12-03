@@ -136,14 +136,21 @@ func main() {
 	windowOK := false
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:  "mygo XP 中文测试",
-			Width:  420,
-			Height: 220,
+			// An ASCII title: the English XP ships no CJK font for the
+			// system-drawn title bar. The view's text goes through mygo's
+			// own GDI text engine, which reads simsun.ttc directly, so
+			// Chinese shows there.
+			Title:  "mygo - Windows XP (386)",
+			Width:  600,
+			Height: 320,
 			Content: ui.View(func(c *ui.Context) {
 				t := c.Theme()
-				ui.Column(c).Fill().Center().Gap(12).Children(func() {
-					ui.Text(c, "中文显示测试").FontSize(30).Bold()
-					ui.Text(c, "Windows XP 兼容验证").FontSize(16).TextColor(t.TextMuted)
+				ui.Column(c).Fill().Center().Gap(10).Background(ui.RGB(247, 248, 252)).Children(func() {
+					ui.Text(c, "中文显示测试").FontSize(34).Bold()
+					ui.Text(c, "Windows XP · 32 位 · 原生窗口").FontSize(16).TextColor(t.TextMuted)
+					ui.Text(c, "宋体字形由 mygo 文本引擎解析 simsun.ttc 并光栅化").FontSize(14)
+					ui.Text(c, "The quick brown fox 与中文混排，标点，符号：，。！？").FontSize(14)
+					ui.Text(c, "一二三四五六七八九十 · ＡＢＣ · ①②③").FontSize(14).TextColor(t.TextMuted)
 				})
 			}),
 		})

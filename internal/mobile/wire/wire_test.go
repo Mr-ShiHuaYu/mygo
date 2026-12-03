@@ -6,7 +6,11 @@ import (
 )
 
 func TestRoundTrip(t *testing.T) {
-	m := CreateWindow{ID: 3, Surface: true, Background: 0xff8000ff, Schemes: []string{"mygo", "app"},
+	// 0xff8000ff is a 32-bit ARGB literal; on 32-bit platforms int is signed
+	// 32-bit, so go through a uint32 variable to keep the bit pattern instead of
+	// overflowing an untyped constant.
+	var bg uint32 = 0xff8000ff
+	m := CreateWindow{ID: 3, Surface: true, Background: int(bg), Schemes: []string{"mygo", "app"},
 		UserAgent: "ünïcode", Inspectable: true}
 	var w Writer
 	m.Encode(&w)
@@ -16,7 +20,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 	got := CreateWindow{ID: r.Int(), Surface: r.Bool(), OwnScene: r.Bool(), Background: r.Int(), HasBackground: r.Bool(), Schemes: r.Strings(),
 		Scripts: r.Strings(), ScriptFlags: r.Strings(), UserAgent: r.String(), UserAgentSuffix: r.String(), Inspectable: r.Bool()}
-	if r.Err != nil || got.ID != 3 || !got.Surface || got.Background != 0xff8000ff || !slices.Equal(got.Schemes, m.Schemes) ||
+	if r.Err != nil || got.ID != 3 || !got.Surface || got.Background != int(bg) || !slices.Equal(got.Schemes, m.Schemes) ||
 		got.UserAgent != m.UserAgent || !got.Inspectable {
 		t.Errorf("decoded %+v (%v)", got, r.Err)
 	}

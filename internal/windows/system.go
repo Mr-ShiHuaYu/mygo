@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -285,6 +286,12 @@ func dibToImage(dib []byte) image.Image {
 		le.Uint32(dib[48:]) == 0x000000ff && le.Uint32(dib[52:]) == 0xff000000
 	bottomUp := height > 0
 	if !bottomUp {
+		// Negating INT_MIN overflows to itself on 386, where int is 32
+		// bits, and the bound check below would let it through as a
+		// negative height.
+		if height == math.MinInt32 {
+			return nil
+		}
 		height = -height
 	}
 	// Clipboard bitmap dimensions are untrusted. Bound output and check

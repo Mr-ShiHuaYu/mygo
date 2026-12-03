@@ -18,6 +18,9 @@ var getDWMWindowAttribute = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWind
 // dwmCloak reads the actual DWM flags, including errors, on the main thread.
 func dwmCloak(hwnd uintptr) (flags uint32, hr int32) {
 	const dwmwaCloaked = 14
+	if getDWMWindowAttribute.Find() != nil { // XP has no dwmapi.dll
+		return 0, -1
+	}
 	r, _, _ := getDWMWindowAttribute.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags))
 	return flags, int32(r)
 }

@@ -189,10 +189,24 @@ func readStream(stream uintptr) []byte {
 
 // memStream returns a new IStream holding a copy of data.
 func memStream(data []byte) uintptr {
-	var p *byte
-	if len(data) > 0 {
-		p = &data[0]
+	if procSHCreateMemStream.Find() == nil {
+		var p *byte
+		if len(data) > 0 {
+			p = &data[0]
+		}
+		s, _, _ := procSHCreateMemStream.Call(uintptr(unsafe.Pointer(p)), uintptr(len(data)))
+		return s
 	}
-	s, _, _ := procSHCreateMemStream.Call(uintptr(unsafe.Pointer(p)), uintptr(len(data)))
+	// Windows XP has no SHCreateMemStream: a stream over a global memory
+	// block holds the same bytes, written and rewound.
+	var s uintptr
+	if hr, _, _ := procCreateStreamOnHGlobal.Call(0, 1, uintptr(unsafe.Pointer(&s))); failed(hr) || s == 0 {
+		return 0
+	}
+	if len(data) > 0 {
+		var n uint32
+		comCall(s, 4, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&n))) // IStream::Write
+	}
+	streamRewind(s)
 	return s
 }

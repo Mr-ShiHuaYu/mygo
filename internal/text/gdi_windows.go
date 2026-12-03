@@ -27,18 +27,27 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// xpface is a loaded face, its units-per-em, and a cache of mygo Fonts.
+// xpface is a loaded face, its units-per-em, its vertical metrics as
+// fractions of the em, and a cache of mygo Fonts.
 type xpface struct {
-	face  *font.Face
-	upem  float32
-	mu    sync.Mutex
-	cache map[float32]*Font
+	face *font.Face
+	upem float32
+	// ascent, descent and lineGap are the font's vertical metrics, as
+	// fractions of the em; descent is positive, below the baseline.
+	ascent, descent, lineGap float32
+	// underlineTop, underlineThick, strikeTop and strikeThick are the
+	// decorations' offsets above the baseline and thicknesses, as
+	// fractions of the em.
+	underlineTop, underlineThick, strikeTop, strikeThick float32
+	mu                                                  sync.Mutex
+	cache                                               map[float32]*Font
 }
 
 // xpfamily is one loaded system font family.
 type xpfamily struct {
-	name  string
-	faces []*xpface
+	name       string
+	monospaced bool
+	faces      []*xpface
 }
 
 // xpEngine implements engine using system OpenType fonts on Windows XP.
@@ -46,7 +55,8 @@ type xpEngine struct {
 	shapeScratch
 	mu        sync.Mutex
 	families  map[string]*xpfamily // lower-case family name
-	appFonts  map[string][]*font.Face
+	appFonts  map[string]*xpfamily // the app's, by lower-case family name
+	system    map[string]*xpfamily // the ones XP ships, for listing
 	shaper    shaping.HarfbuzzShaper
 	systemDir string
 	outline   vec.Rasterizer
@@ -55,7 +65,8 @@ type xpEngine struct {
 func newEngine() engine {
 	e := &xpEngine{
 		families: make(map[string]*xpfamily),
-		appFonts: make(map[string][]*font.Face),
+		appFonts: make(map[string]*xpfamily),
+		system:   make(map[string]*xpfamily),
 	}
 	e.systemDir = os.Getenv("WINDIR")
 	if e.systemDir == "" {
@@ -82,6 +93,15 @@ var xpFontNames = []struct {
 	{"msyh.ttf", "Microsoft YaHei"},
 }
 
+// addSystemFaces adds the faces of a family XP ships: they are looked up
+// and listed among the system's.
+func (e *xpEngine) addSystemFaces(family string, faces ...*font.Face) {
+	e.addFaces(family, faces...)
+	e.mu.Lock()
+	e.system[strings.ToLower(family)] = e.families[strings.ToLower(family)]
+	e.mu.Unlock()
+}
+
 func (e *xpEngine) addFaces(family string, faces ...*font.Face) {
 	key := strings.ToLower(family)
 	fam := e.families[key]
@@ -90,7 +110,50 @@ func (e *xpEngine) addFaces(family string, faces ...*font.Face) {
 		e.families[key] = fam
 	}
 	for _, f := range faces {
-		fam.faces = append(fam.faces, &xpface{face: f, upem: float32(f.Font.Upem())})
+		xf := &xpface{face: f, upem: float32(f.Font.Upem())}
+		xf.measure()
+		fam.faces = append(fam.faces, xf)
+	}
+}
+
+// measure reads the face's metrics, as fractions of the em, falling back
+// to the em box for the fonts that lack them.
+func (xf *xpface) measure() {
+	upem := xf.upem
+	if upem <= 0 {
+		upem = 1000
+		xf.upem = upem
+	}
+	xf.ascent, xf.descent, xf.lineGap = 0.88, 0.12, 0.0
+	if ext, ok := xf.face.FontHExtents(); ok {
+		if ext.Ascender > 0 {
+			xf.ascent = ext.Ascender / upem
+		}
+		if d := -ext.Descender / upem; d > 0 {
+			xf.descent = d
+		}
+		if ext.LineGap > 0 {
+			xf.lineGap = ext.LineGap / upem
+		}
+	}
+	// GDI's own defaults, which XP's fonts agree with: a thin line a
+	// tenth of an em below the baseline, and a strike a third above it.
+	xf.underlineTop, xf.underlineThick = 0.10, 0.05
+	if v := xf.face.LineMetric(font.UnderlinePosition); v != 0 {
+		xf.underlineTop = -v / upem
+	}
+	if v := xf.face.LineMetric(font.UnderlineThickness); v > 0 {
+		xf.underlineThick = v / upem
+	}
+	if xf.underlineThick < 0.02 {
+		xf.underlineThick = 0.05
+	}
+	xf.strikeTop, xf.strikeThick = 0.33, xf.underlineThick
+	if v := xf.face.LineMetric(font.StrikethroughPosition); v > 0 {
+		xf.strikeTop = v / upem
+	}
+	if v := xf.face.LineMetric(font.StrikethroughThickness); v > 0 {
+		xf.strikeThick = v / upem
 	}
 }
 
@@ -107,13 +170,13 @@ func (e *xpEngine) loadSystemFonts() {
 			if err != nil {
 				continue
 			}
-			e.addFaces(n.family, faces...)
+			e.addSystemFaces(n.family, faces...)
 		} else {
 			face, err := font.ParseTTF(r)
 			if err != nil {
 				continue
 			}
-			e.addFaces(n.family, face)
+			e.addSystemFaces(n.family, face)
 		}
 	}
 }
@@ -145,21 +208,30 @@ func (e *xpEngine) fontFor(style Style) *xpface {
 	return nil
 }
 
+// pickFamily returns the face of a family closest to a style: the one
+// whose weight and style match, and failing both, the one that matches
+// the weight, as DirectWrite picks.
 func (e *xpEngine) pickFamily(name string, weight int, italic bool) *xpface {
 	fam := e.families[strings.ToLower(name)]
 	if fam == nil || len(fam.faces) == 0 {
 		return nil
 	}
-	if weight >= 600 || italic {
-		for _, f := range fam.faces {
-			desc := f.face.Font.Describe()
-			bold := desc.Aspect.Weight >= 600
-			if (weight >= 600) == bold {
-				return f
-			}
+	wantBold := weight >= 600
+	best, bestScore := fam.faces[0], -1
+	for _, f := range fam.faces {
+		d := f.face.Font.Describe()
+		score := 0
+		if (d.Aspect.Weight >= 600) == wantBold {
+			score += 2
+		}
+		if (d.Aspect.Style != font.StyleNormal) == italic {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = f, score
 		}
 	}
-	return fam.faces[0]
+	return best
 }
 
 func (e *xpEngine) font(style Style) *Font {
@@ -182,107 +254,178 @@ func (e *xpEngine) fontOf(xf *xpface, size float32) *Font {
 	}
 	f := &Font{
 		Size:           size,
-		Ascent:         size,
-		Descent:        size * 0.2,
-		LineGap:        size * 0.1,
+		Ascent:         size * xf.ascent,
+		Descent:        size * xf.descent,
+		LineGap:        size * xf.lineGap,
 		data:           xf,
-		underlineTop:   size * 0.05,
-		underlineThick: size * 0.05,
-		strikeTop:      size * 0.35,
-		strikeThick:    size * 0.05,
+		underlineTop:   size * xf.underlineTop,
+		underlineThick: size * xf.underlineThick,
+		strikeTop:      size * xf.strikeTop,
+		strikeThick:    size * xf.strikeThick,
 	}
 	xf.cache[size] = f
 	return f
 }
 
-// shape shapes one paragraph: HarfBuzz for glyphs, then a simple wrap at
-// grapheme (rune) boundaries to fit width.
+// piece is a run of the paragraph's runes shaped at once: one style's.
+type piece struct {
+	from, to int
+	style    Style
+}
+
+// piecesOf splits the text where its style changes, as spans set it.
+func piecesOf(text []rune, style Style, spans []Span) []piece {
+	if len(spans) == 0 {
+		return []piece{{0, len(text), style}}
+	}
+	var out []piece
+	for i := 0; i < len(text); {
+		end, st := len(text), style
+		if k := spanIndex(spans, i); k < len(spans) {
+			end = min(spans[k].End, len(text))
+			st = spans[k].style(style)
+		}
+		if end <= i { // a span that ends where it starts covers nothing
+			end = i + 1
+		}
+		if n := len(out); n > 0 && out[n-1].style == st && out[n-1].to == i {
+			out[n-1].to = end
+		} else {
+			out = append(out, piece{i, end, st})
+		}
+		i = end
+	}
+	return out
+}
+
+// shape shapes one paragraph: HarfBuzz for the glyphs of each run of one
+// style, then the line breaks of wrap_386.go to fit the width.
 func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
 	if len(text) == 0 {
 		return nil
 	}
-	xf := e.fontFor(style)
-	if xf == nil {
-		return nil
-	}
-	size := style.FontSize()
-	ppem := uint16(math.Round(float64(size)))
-	if ppem < 1 {
-		ppem = 1
-	}
-	xf.face.SetPpem(ppem, ppem)
-	// HarfBuzz takes the size in pixels (1/64 px fixed point); its output
-	// advances are already in pixels.
-	pixelSize := fixed.Int26_6(math.Round(float64(size) * 64))
-
 	dir := di.DirectionLTR
 	if rtl {
 		dir = di.DirectionRTL
 	}
-	lang := language.NewLanguage(style.Lang)
-	out := e.shaper.Shape(shaping.Input{
-		Text:      text,
-		RunStart:  0,
-		RunEnd:    len(text),
-		Direction: dir,
-		Face:      xf.face,
-		Size:      pixelSize,
-		Language:  lang,
-	})
-
-	f := e.fontOf(xf, size)
-	glyphs := make([]Glyph, 0, len(out.Glyphs))
-	var pen float32
-	// With no width, a single line. With width, wrap when the pen passes it.
-	type seg struct{ start, end glyphRange }
-	var breaks []int
-	for i, g := range out.Glyphs {
-		adv := float32(g.Advance) / 64
-		if width > 0 && pen > 0 && pen+adv > width && i > 0 {
-			breaks = append(breaks, i)
-			pen = 0
+	// Fresh slices: the layout keeps what shape returns while it shapes
+	// again (an ellipsis, a narrower line), so reusing a scratch buffer
+	// would overwrite lines it still draws.
+	var glyphs []Glyph
+	for _, p := range piecesOf(text, style, spans) {
+		xf := e.fontFor(p.style)
+		if xf == nil {
+			continue
 		}
-		pen += adv
-		glyphs = append(glyphs, Glyph{
-			Font:    f,
-			ID:      uint32(g.GlyphID),
-			Size:    size,
-			X:       0,
-			Y:       0,
-			Advance: adv,
-			Cluster: g.ClusterIndex,
-			Runes:   g.RuneCount,
-			RTL:     rtl,
+		size := p.style.FontSize()
+		ppem := uint16(math.Round(float64(size)))
+		if ppem < 1 {
+			ppem = 1
+		}
+		xf.face.SetPpem(ppem, ppem)
+		// HarfBuzz takes the size in pixels (1/64 px fixed point); its
+		// output advances are already in pixels.
+		out := e.shaper.Shape(shaping.Input{
+			Text:         text,
+			RunStart:     p.from,
+			RunEnd:       p.to,
+			Direction:    dir,
+			Face:         xf.face,
+			Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
+			Language:     language.NewLanguage(p.style.Lang),
+			FontFeatures: xpFeatures(p.style.Features),
 		})
+		f := e.fontOf(xf, size)
+		for _, g := range out.Glyphs {
+			glyphs = append(glyphs, Glyph{
+				Font:    f,
+				ID:      uint32(g.GlyphID),
+				Size:    size,
+				X:       0,
+				Y:       0,
+				Advance: float32(g.Advance)/64 + p.style.LetterSpacing,
+				Cluster: g.ClusterIndex,
+				// Runes is the layout's: it counts the runes a cluster
+				// covers, and leaves an ellipsis's glyph at zero.
+				Runes: 0,
+				RTL:     rtl,
+			})
+		}
 	}
-	// Build lines from glyph ranges.
-	makeLine := func(from, to int, runeFrom, runeTo int) shapedLine {
-		r := shapedRun{font: f, start: runeFrom, end: runeTo, glyphs: glyphs[from:to]}
-		e.runs = append(e.runs[:0], r)
-		return shapedLine{start: runeFrom, end: runeTo, runs: e.runs}
+	if len(glyphs) == 0 {
+		return nil
 	}
-	e.lines = e.lines[:0]
-	if len(breaks) == 0 {
-		e.lines = append(e.lines, makeLine(0, len(glyphs), 0, len(text)))
-		return e.lines
+
+	// Break the glyphs into lines: the rune a glyph starts says where a
+	// line may end, as the shaping gave it back. A line as wide as the
+	// width fits it: the layout summed the same advances and may come out
+	// a rounding under them.
+	wrapAt := width
+	if width > 0 {
+		wrapAt = width + 1e-3
+	}
+	var breaks []int
+	if width > 0 {
+		start, pen := 0, float32(0)
+		for i := 0; i < len(glyphs); i++ {
+			adv := glyphs[i].Advance
+			if pen+adv > wrapAt && i > start {
+				if at := xpBreak(glyphs, text, start, i, wholeWords); at > start {
+					breaks = append(breaks, at)
+					start, pen = at, 0
+					for k := at; k < i; k++ {
+						pen += glyphs[k].Advance
+					}
+				}
+			}
+			pen += adv
+		}
+	}
+
+	var lines []shapedLine
+	line := func(from, to int) {
+		x := float32(0)
+		for k := from; k < to; k++ {
+			glyphs[k].X = x
+			x += glyphs[k].Advance
+		}
+		rune := func(k int) int {
+			if k < len(glyphs) {
+				return glyphs[k].Cluster
+			}
+			return len(text)
+		}
+		// A line holds a run per font: a span of another size or family
+		// draws its own glyphs, and the line makes room for them.
+		var runs []shapedRun
+		for start := from; start < to; {
+			end := start + 1
+			for end < to && glyphs[end].Font == glyphs[start].Font {
+				end++
+			}
+			runeFrom, runeTo := rune(start), rune(end)
+			if runeTo < runeFrom {
+				runeFrom, runeTo = runeTo, runeFrom
+			}
+			runs = append(runs, shapedRun{font: glyphs[start].Font, start: runeFrom, end: runeTo, glyphs: glyphs[start:end]})
+			start = end
+		}
+		if len(runs) == 0 {
+			return
+		}
+		lines = append(lines, shapedLine{start: runs[0].start, end: runs[len(runs)-1].end, runs: runs})
 	}
 	prev := 0
 	for _, b := range breaks {
-		runeTo := len(text)
-		if b < len(glyphs) {
-			runeTo = glyphs[b].Cluster
-			if runeTo == 0 {
-				runeTo = len(text)
-			}
+		if b <= prev || b >= len(glyphs) {
+			continue
 		}
-		e.lines = append(e.lines, makeLine(prev, b, glyphs[prev].Cluster, runeTo))
+		line(prev, b)
 		prev = b
 	}
-	e.lines = append(e.lines, makeLine(prev, len(glyphs), glyphs[prev].Cluster, len(text)))
-	return e.lines
+	line(prev, len(glyphs))
+	return lines
 }
-
-type glyphRange struct{ start, end int }
 
 // glyph rasterizes a glyph with go-text's outline and our vector rasterizer.
 func (e *xpEngine) glyph(f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) bitmap {
@@ -294,7 +437,12 @@ func (e *xpEngine) glyph(f *Font, id uint32, scale, dx float32, shade Shade, sub
 	if !ok {
 		return bitmap{}
 	}
-	s := scale / xf.upem
+	// scale is device pixels per DIP, so the em is f.Size of them.
+	em := f.Size * scale
+	if em <= 0 {
+		return bitmap{}
+	}
+	s := em / xf.upem
 
 	minX, minY := float32(math.MaxFloat32), float32(math.MaxFloat32)
 	maxX, maxY := float32(-math.MaxFloat32), float32(-math.MaxFloat32)
@@ -345,7 +493,36 @@ func (e *xpEngine) positions(f *Font, scale float32, subpixel bool) (int, bool) 
 
 func (e *xpEngine) baseline(y float32) float32 { return float32(math.Round(float64(y))) }
 
-func (e *xpEngine) decorate(r decoRange) []Stroke { return nil }
+// decorate places underlines and strikethroughs as GDI does: run by run
+// along their advances, an underline at its font's offset below the
+// baseline and a strikethrough at its own above it, both on whole pixels
+// and as thick as the font says.
+func (e *xpEngine) decorate(r decoRange) []Stroke {
+	s := r.scale
+	base := r.baseline() * s
+	var out []Stroke
+	r.runs(func(f *Font, i, j int) {
+		x0, x1 := r.span(i, j)
+		var top, thick float32
+		if r.d == Underline {
+			top = float32(math.Round(float64(base))) + float32(math.Round(float64(f.underlineTop*s)))
+			thick = f.underlineThick * s
+		} else {
+			top = base - f.strikeTop*s
+			thick = f.strikeThick * s
+		}
+		if thick < 1 {
+			thick = 1
+		}
+		bottom := float32(math.Round(float64(top + thick)))
+		top = float32(math.Round(float64(top)))
+		if bottom <= top {
+			bottom = top + 1
+		}
+		out = append(out, Stroke{X0: (r.x + x0) * s, X1: (r.x + x1) * s, Top: top, Bottom: bottom})
+	})
+	return out
+}
 
 func (e *xpEngine) join() bool { return false }
 
@@ -360,29 +537,65 @@ func (e *xpEngine) register(data []byte, family string) error {
 	if key == "" {
 		key = face.Font.Describe().Family
 	}
-	e.appFonts[strings.ToLower(key)] = append(e.appFonts[strings.ToLower(key)], face)
-	// Also make it selectable as a family.
+	// The face goes under the family the app gives, and under its own too:
+	// asking for the font's family finds every face registered, whatever
+	// family the app filed it under. Only the app's name is listed as a
+	// family of the app's.
+	names := []string{key}
+	own := face.Font.Describe().Family
+	if own != "" && !strings.EqualFold(own, key) {
+		names = append(names, own)
+	}
 	e.mu.Lock()
-	e.addFaces(key, face)
+	lower := strings.ToLower(key)
+	fam := e.appFonts[lower]
+	if fam == nil {
+		fam = &xpfamily{name: key, monospaced: xpMonospaced(face)}
+		e.appFonts[lower] = fam
+	}
+	xf := &xpface{face: face, upem: float32(face.Font.Upem())}
+	xf.measure()
+	fam.faces = append(fam.faces, xf)
 	e.mu.Unlock()
+	for _, n := range names {
+		e.addFaces(n, face)
+	}
 	return nil
 }
 
 func (e *xpEngine) appFamilies() []FontFamily {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	var out []FontFamily
-	for name, faces := range e.appFonts {
-		if len(faces) > 0 {
-			out = append(out, FontFamily{Name: name, Registered: true})
+	for _, fam := range e.appFonts {
+		if len(fam.faces) > 0 {
+			out = append(out, FontFamily{Name: fam.name, Monospaced: fam.monospaced, Registered: true})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
+// xpMonospaced reports whether every glyph of a face is as wide as the
+// others, as a monospaced font's are.
+func xpMonospaced(f *font.Face) bool {
+	width := func(r rune) (float32, bool) {
+		gid, ok := f.Font.NominalGlyph(r)
+		if !ok {
+			return 0, false
+		}
+		return f.HorizontalAdvance(gid), true
+	}
+	i, ok1 := width('i')
+	m, ok2 := width('M')
+	w, ok3 := width('W')
+	return ok1 && ok2 && ok3 && i == m && m == w
+}
+
 func (e *xpEngine) systemFamilies() func() []FontFamily {
 	return func() []FontFamily {
 		var out []FontFamily
-		for _, fam := range e.families {
+		for _, fam := range e.system {
 			out = append(out, FontFamily{Name: fam.name})
 		}
 		sort.Slice(out, func(i, j int) bool {

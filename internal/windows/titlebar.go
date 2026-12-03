@@ -594,7 +594,7 @@ func (c *captionBar) toContent(kind platform.SurfaceEventKind, lp uintptr) {
 func cursorOver(hwnd uintptr) bool {
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-	h, _, _ := procWindowFromPoint.Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
+	h := windowFromPoint(pt.X, pt.Y)
 	return h == hwnd
 }
 

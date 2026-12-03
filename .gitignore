@@ -18,6 +18,14 @@ zig-pkg/
 docker/xp/iso/*.iso
 docker/xp/iso/*.partial
 docker/xp/storage/
+# The staged source tree and test binaries are rebuilt by
+# docker/xp/testrunner/stage-repo.sh, and a full run writes megabytes of
+# package logs.
+docker/xp/shared/repo/
+docker/xp/shared/test-results/
+docker/xp/shared/zoneinfo.zip
+docker/xp/shared/tests-done.txt
+docker/xp/shared/*.log
 docker/xp/shared/*.exe
 docker/xp/oem/*.exe
 docker/xp/shared/.keep

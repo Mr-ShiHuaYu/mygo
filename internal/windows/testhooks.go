@@ -130,11 +130,10 @@ func TestMouseActivate(hwnd uintptr, x, y float64) (res uintptr, class string) {
 	}
 	scale := float64(dpiOf(w.hwnd)) / 96
 	pt := point{int32(x * scale), int32(y * scale)}
-	childAt := user32.NewProc("ChildWindowFromPointEx")
 	const cwpSkipInvisible, cwpSkipDisabled = 0x1, 0x2
 	cur := w.hwnd
 	for {
-		next, _, _ := childAt.Call(cur, uintptr(uint32(pt.X))|uintptr(uint32(pt.Y))<<32, cwpSkipInvisible|cwpSkipDisabled)
+		next := childWindowFromPointEx(cur, pt.X, pt.Y, cwpSkipInvisible|cwpSkipDisabled)
 		if next == 0 || next == cur {
 			break
 		}
@@ -282,7 +281,7 @@ func TestCaptionColor(hwnd uintptr, name string) (r, g, b uint8, ok bool) {
 		}
 		c.setHot(i)
 		defer c.setHot(-1)
-		dwmapi.NewProc("DwmFlush").Call() // until the next frame shows what was drawn
+		dwmFlushCalls() // until the next frame shows what was drawn
 		var rc rect
 		procGetWindowRect.Call(c.buttons, uintptr(unsafe.Pointer(&rc)))
 		bw := (rc.Right - rc.Left) / int32(len(c.shown))
@@ -492,7 +491,7 @@ func TestWebViewChildEnabled(hwnd uintptr) (enabled, ok bool) {
 // windowAt describes the top-level window at a point of the screen, in
 // physical pixels: its class, title and process.
 func windowAt(pt point) string {
-	h, _, _ := user32.NewProc("WindowFromPoint").Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
+	h := windowFromPoint(pt.X, pt.Y)
 	if h == 0 {
 		return "no window"
 	}
@@ -1014,7 +1013,7 @@ func TestHitTest(hwnd uintptr, x, y int32) uintptr {
 		y += c.Bottom
 	}
 	const cwpSkipInvisible = 1
-	child, _, _ := user32.NewProc("ChildWindowFromPointEx").Call(hwnd, uintptr(uint32(x))|uintptr(uint32(y))<<32, cwpSkipInvisible)
+	child := childWindowFromPointEx(hwnd, x, y, cwpSkipInvisible)
 	if child == 0 {
 		child = hwnd
 	}

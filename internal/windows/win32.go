@@ -79,6 +79,7 @@ var (
 	procGetUserDefaultUILanguage       = kernel32.NewProc("GetUserDefaultUILanguage")
 	procLCIDToLocaleName               = kernel32.NewProc("LCIDToLocaleName")
 	procGetLocaleInfoEx                = kernel32.NewProc("GetLocaleInfoEx")
+	procGetLocaleInfoW                 = kernel32.NewProc("GetLocaleInfoW")
 	procSetProcessPreferredUILanguages = kernel32.NewProc("SetProcessPreferredUILanguages")
 	procCreateActCtxW                  = kernel32.NewProc("CreateActCtxW")
 	procActivateActCtx                 = kernel32.NewProc("ActivateActCtx")
@@ -120,6 +121,10 @@ var (
 	procGetWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
 	procGetWindowLongPtrW             = user32.NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongPtrW")
+	// 32-bit Windows exports only the non-Ptr forms; the Ptr ones are a
+	// 64-bit alias. XP and every 386 build use these.
+	procGetWindowLongW                = user32.NewProc("GetWindowLongW")
+	procSetWindowLongW                = user32.NewProc("SetWindowLongW")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procAllowSetForegroundWindow      = user32.NewProc("AllowSetForegroundWindow")
 	procGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
@@ -137,6 +142,7 @@ var (
 	procEnumDisplayMonitors           = user32.NewProc("EnumDisplayMonitors")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
 	procWindowFromPoint               = user32.NewProc("WindowFromPoint")
+	procChildWindowFromPointEx        = user32.NewProc("ChildWindowFromPointEx")
 	procLoadCursorW                   = user32.NewProc("LoadCursorW")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
 	procCreateIconFromResourceEx      = user32.NewProc("CreateIconFromResourceEx")
@@ -693,13 +699,27 @@ func instance() uintptr {
 	return h
 }
 
+// windowLong reads a window item. GetWindowLongPtrW exists only on 64-bit
+// Windows; on 32-bit (including XP) the non-Ptr GetWindowLongW is the one
+// that is exported, and it carries the same values.
 func windowLong(hwnd uintptr, index int32) uintptr {
-	r, _, _ := procGetWindowLongPtrW.Call(hwnd, uintptr(index))
+	if has(procGetWindowLongPtrW) {
+		r, _, _ := procGetWindowLongPtrW.Call(hwnd, uintptr(index))
+		return r
+	}
+	r, _, _ := procGetWindowLongW.Call(hwnd, uintptr(index))
 	return r
 }
 
-func setWindowLong(hwnd uintptr, index int32, v uintptr) {
-	procSetWindowLongPtrW.Call(hwnd, uintptr(index), v)
+// setWindowLong writes a window item and returns its previous value, using
+// SetWindowLongW on 32-bit Windows where SetWindowLongPtrW does not exist.
+func setWindowLong(hwnd uintptr, index int32, v uintptr) uintptr {
+	if has(procSetWindowLongPtrW) {
+		r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintptr(index), v)
+		return r
+	}
+	r, _, _ := procSetWindowLongW.Call(hwnd, uintptr(index), v)
+	return r
 }
 
 func postMessage(hwnd uintptr, m uint32, w, l uintptr) {

@@ -1,4 +1,8 @@
-//go:build windows && (amd64 || arm64 || 386)
+//go:build windows && (amd64 || arm64)
+
+// This test drives SHCreateItemFromParsingName + IShellItemImageFactory, which
+// only exist on Vista and later. Windows XP has neither, so it is excluded from
+// the 386 build; the 386 icon path is covered by the GDI fallback instead.
 
 package windows
 

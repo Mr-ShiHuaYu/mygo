@@ -1811,7 +1811,14 @@ func dwmFlushed() <-chan struct{} {
 }
 
 // dwmFlushCall returns once DWM composed (DwmFlush); tests replace it.
-var dwmFlushCall = func() { procDwmFlush.Call() }
+// Windows XP ships no dwmapi.dll: the flush does nothing there, as there
+// is no window manager to wait for.
+var dwmFlushCall = func() {
+	if procDwmFlush.Find() != nil {
+		return
+	}
+	procDwmFlush.Call()
+}
 
 // waitShown has a frame of a new size wait for DWM to show it (Render):
 // paced, on the main thread until it has; uncapped, at most two refreshes,

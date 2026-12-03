@@ -191,6 +191,9 @@ func (c *frameCost) readPeriod() {
 var dwmPeriod = func() time.Duration {
 	// DWM_TIMING_INFO, packed: its size, then the refresh rate's numerator and
 	// denominator.
+	if procDwmGetCompositionTimingInfo.Find() != nil { // no dwmapi.dll on XP
+		return 0
+	}
 	var info [292]byte
 	*(*uint32)(unsafe.Pointer(&info[0])) = uint32(len(info))
 	if hr, _, _ := procDwmGetCompositionTimingInfo.Call(0, uintptr(unsafe.Pointer(&info[0]))); failed(hr) {
