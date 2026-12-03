@@ -1,4 +1,4 @@
-//go:build windows && (amd64 || arm64)
+//go:build windows && (amd64 || arm64 || 386)
 
 // Package windows implements the MyGo backend for Windows: Win32 windows
 // hosting WebView2, called through the syscall package (no cgo).
