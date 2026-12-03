@@ -18,8 +18,13 @@ zig-pkg/
 docker/xp/iso/*.iso
 docker/xp/iso/*.partial
 docker/xp/storage/
+docker/xp/shared/*.exe
+docker/xp/oem/*.exe
+docker/xp/shared/.keep
 docker/xp/shared/mygo-result.txt
 docker/xp/shared/mygo-smoke.out
 docker/xp/shared/mygo-smoke.exit
 docker/xp/shared/mygo-guest.log
 docker/xp/shared/mygo-text.txt
+docker/xp/screenshots/
+docker/xp/test-run.log
