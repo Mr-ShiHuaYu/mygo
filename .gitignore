@@ -36,3 +36,6 @@ docker/xp/shared/mygo-guest.log
 docker/xp/shared/mygo-text.txt
 docker/xp/screenshots/
 docker/xp/test-run.log
+# Environment backups: hundreds of megabytes, kept outside git. The export and
+# restore scripts in docker/xp/backup/ are versioned instead.
+docker/xp/dist/
