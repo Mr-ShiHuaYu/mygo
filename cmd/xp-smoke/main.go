@@ -14,6 +14,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+// zhFont is a small Noto Sans CJK SC subset (the characters this smoke uses).
+// The dockur Windows XP image is the English edition, which ships no SimSun;
+// registering this font lets us exercise CJK shaping + rasterization on XP.
+// A real deployment on Chinese XP uses the system SimSun via loadSystemFonts.
+//
+//go:embed assets/zh-subset.ttf
+var zhFont []byte
 
 var share string
 
@@ -75,6 +84,16 @@ func main() {
 		logf("FATAL: not a 386 build")
 		finish(false)
 		return
+	}
+
+	// Register a CJK font under the default family. English XP has no
+	// SimSun; this makes the Chinese checks meaningful on the dockur image.
+	// A Chinese XP build already has SimSun and loadSystemFonts() finds it.
+	if err := ui.RegisterFont(zhFont, "SimSun"); err != nil {
+		logf("register font: FAIL: %v", err)
+		checks = false
+	} else {
+		logf("register font: ok (%d bytes)", len(zhFont))
 	}
 
 	// Check 1: the XP text engine via the full layout path. ui.NewTester
