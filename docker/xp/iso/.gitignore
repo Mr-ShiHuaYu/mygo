@@ -1,0 +1,8 @@
+docker/xp/iso/*.iso
+docker/xp/iso/*.partial
+docker/xp/storage/
+docker/xp/shared/mygo-result.txt
+docker/xp/shared/*.out
+docker/xp/shared/*.log
+docker/xp/shared/*.exit
+docker/xp/shared/mygo-text.txt
