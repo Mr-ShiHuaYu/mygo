@@ -1,0 +1,166 @@
+// xp-smoke runs inside a real Windows XP guest (via dockur/windows) and
+// verifies that the 386 build of mygo actually works there, not just that it
+// cross-compiles. It writes a report to the shared folder so the host can
+// read the result without a GUI.
+//
+// Checks:
+//   1. process starts at all (PE 5.1 + runtime XP shims)
+//   2. the XP text engine loads C:\Windows\Fonts\simsun.ttc and shapes CJK
+//   3. ui.NewTester lays out Chinese text through the real engine
+//   4. a native UI window can be created and drawn (CPU renderer + GDI)
+//
+// Build (with the custom Go toolchain):
+//   GOOS=windows GOARCH=386 go build -o xp-smoke-386.exe ./cmd/xp-smoke
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+var share string
+
+func reportPath(name string) string { return filepath.Join(share, name) }
+
+func write(name, text string) {
+	_ = os.WriteFile(reportPath(name), []byte(text), 0644)
+}
+
+func appendLog(line string) {
+	f, err := os.OpenFile(reportPath("mygo-smoke.out"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err == nil {
+		fmt.Fprintln(f, line)
+		f.Close()
+	}
+}
+
+var lines []string
+
+func logf(format string, args ...interface{}) {
+	line := fmt.Sprintf(format, args...)
+	lines = append(lines, line)
+	appendLog(line)
+}
+
+// findShare locates the dockur shared folder. The guest sees it either as a
+// Samba share (\\host.lan\Data) or as a mapped drive (Z:).
+func findShare() string {
+	for _, c := range []string{`\\host.lan\Data`, `Z:\`, `.`} {
+		probe := filepath.Join(c, ".write-probe")
+		if err := os.WriteFile(probe, []byte("x"), 0644); err == nil {
+			os.Remove(probe)
+			return c
+		}
+	}
+	return `.`
+}
+
+func main() {
+	share = findShare()
+	// Fresh report each run.
+	write("mygo-result.txt", "starting")
+	write("mygo-smoke.exit", "1")
+	write("mygo-smoke.out", "")
+
+	logf("mygo XP smoke starting")
+	logf("goos=%s goarch=%s share=%s", runtime.GOOS, runtime.GOARCH, share)
+	if runtime.GOARCH != "386" {
+		logf("FATAL: not a 386 build")
+		finish(false)
+		return
+	}
+
+	// Check 1: the XP text engine via the full layout path. ui.NewTester
+	// builds a text.System, which on 386 selects internal/text.newEngine ->
+	// xpEngine. Rendering Chinese here exercises font loading from
+	// simsun.ttc, HarfBuzz shaping, and the vector glyph rasterizer.
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logf("check chinese_text: PANIC: %v", r)
+				checks = false
+			}
+		}()
+		const want1 = "中文显示测试"
+		const want2 = "Windows XP 兼容"
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Text(c, want1).FontSize(24)
+			ui.Text(c, want2).FontSize(14)
+		}, 420, 220)
+		texts := tt.Texts()
+		logf("layout texts: %q", texts)
+		if tt.HasText(want1) && tt.HasText(want2) {
+			logf("check chinese_text: ok")
+			write("mygo-text.txt", "PASS")
+		} else {
+			logf("check chinese_text: FAIL")
+			checks = false
+			write("mygo-text.txt", "FAIL")
+		}
+	}()
+	// If the window stage below hangs or crashes, the host still sees the
+	// text-engine verdict here. A missing file means the engine panicked.
+	if _, err := os.Stat(reportPath("mygo-text.txt")); err != nil {
+		write("mygo-text.txt", "FAIL")
+	}
+
+	// Check 2: a real native UI window (CPU renderer + GDI presentation).
+	// The window shows Chinese so GDI-presented frames carry CJK glyphs.
+	// It stays open briefly for a noVNC screenshot, then quits itself.
+	windowOK := false
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:  "mygo XP 中文测试",
+			Width:  420,
+			Height: 220,
+			Content: ui.View(func(c *ui.Context) {
+				t := c.Theme()
+				ui.Column(c).Fill().Center().Gap(12).Children(func() {
+					ui.Text(c, "中文显示测试").FontSize(30).Bold()
+					ui.Text(c, "Windows XP 兼容验证").FontSize(16).TextColor(t.TextMuted)
+				})
+			}),
+		})
+		windowOK = true
+		logf("check native_window: created")
+		time.AfterFunc(15*time.Second, func() {
+			logf("window stayed open 15s; quitting")
+			mygo.App.Quit()
+		})
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		logf("check app_run: FAIL: %v", err)
+		checks = false
+	} else {
+		logf("check app_run: ok")
+	}
+	if !windowOK {
+		logf("check native_window: FAIL: not created")
+		checks = false
+	}
+
+	finish(checks)
+}
+
+var checks = true
+
+func finish(ok bool) {
+	status := "FAIL"
+	code := "1"
+	if ok {
+		status = "PASS"
+		code = "0"
+		logf("mygo XP smoke ok: all checks passed")
+	}
+	write("mygo-smoke.exit", code)
+	write("mygo-result.txt", status)
+	write("mygo-smoke.log", strings.Join(lines, "\n")+"\n")
+}

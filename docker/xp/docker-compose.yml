@@ -1,0 +1,37 @@
+services:
+  windows-xp:
+    image: mygo-xp-guest:6.04
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.guest
+    container_name: mygo-xp-smoke
+    privileged: true
+    environment:
+      VERSION: "xp"
+      RAM_SIZE: "1G"
+      CPU_CORES: "1"
+      CPU_MODEL: "qemu64"
+      DISK_SIZE: "8G"
+      USERNAME: "docker"
+      PASSWORD: "admin"
+      HV: "N"
+      # No /dev/kvm in this sandbox -> TCG emulation.
+      KVM: "${XP_KVM:-N}"
+      REMOVE: "N"
+      LOG: "Y"
+      DEBUG: "Y"
+      QEMU_TIMEOUT: "1800"
+    devices:
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "8006:8006"
+      - "5900:5900"
+    volumes:
+      - ${XP_STORAGE:-./storage}:/storage
+      - ./oem:/oem
+      - ./shared:/shared
+      - ./iso/xp-sp3.iso:/custom.iso
+    stop_grace_period: 2m
