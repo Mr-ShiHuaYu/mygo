@@ -4,8 +4,34 @@ package windows
 
 import (
 	"image"
+	"strings"
 	"testing"
+	"unicode/utf16"
+	"unsafe"
 )
+
+// hasSegoeUI reports whether the system has the font a badge is drawn in.
+// Windows XP ships Tahoma instead, and the fallback's metrics put the
+// digits off the disc's centre, which this test measures.
+func hasSegoeUI() bool {
+	dc, _, _ := procGetDC.Call(0)
+	if dc == 0 {
+		return false
+	}
+	defer procReleaseDC.Call(0, dc)
+	lf := logFont{Height: -12}
+	copy(lf.FaceName[:], utf16z("Segoe UI"))
+	f, _, _ := procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+	if f == 0 {
+		return false
+	}
+	defer procDeleteObject.Call(f)
+	old, _, _ := procSelectObject.Call(dc, f)
+	defer procSelectObject.Call(dc, old)
+	var buf [64]uint16
+	n, _, _ := procGetTextFaceW.Call(dc, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	return strings.TrimRight(string(utf16.Decode(buf[:min(int(n), len(buf))])), "\x00") == "Segoe UI"
+}
 
 // badgePixels draws a badge, its pixels 0xAARRGGBB.
 func badgePixels(t *testing.T, text string, size int) []uint32 {
@@ -38,6 +64,9 @@ func TestBadgeText(t *testing.T) {
 // TestBadge checks that a badge is a disc, its text white on it and
 // centered, at the sizes of small icons from 100% to 200%.
 func TestBadge(t *testing.T) {
+	if !hasSegoeUI() {
+		t.Skip("no Segoe UI: the badge is drawn in it")
+	}
 	for _, size := range []int{16, 20, 24, 32} {
 		for _, text := range []string{"7", "42", "99+"} {
 			px := badgePixels(t, text, size)

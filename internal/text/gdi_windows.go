@@ -308,6 +308,10 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 	if rtl {
 		dir = di.DirectionRTL
 	}
+	// The layout works out how far a tab reaches (Style.TabSize spaces of
+	// the font); the glyph's advance follows from where the line has got
+	// to, which only the line knows.
+	tabStop := style.tabStop
 	// Fresh slices: the layout keeps what shape returns while it shapes
 	// again (an ellipsis, a narrower line), so reusing a scratch buffer
 	// would overwrite lines it still draws.
@@ -343,7 +347,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 				Size:    size,
 				X:       0,
 				Y:       0,
-				Advance: float32(g.Advance)/64 + p.style.LetterSpacing,
+				Advance: xpAdvance(text, g, p.style.LetterSpacing),
 				Cluster: g.ClusterIndex,
 				// Runes is the layout's: it counts the runes a cluster
 				// covers, and leaves an ellipsis's glyph at zero.
@@ -369,11 +373,21 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 		start, pen := 0, float32(0)
 		for i := 0; i < len(glyphs); i++ {
 			adv := glyphs[i].Advance
+			if tabStop > 0 && xpTab(text, glyphs[i]) {
+				adv = xpTabAdvance(pen, tabStop)
+			}
 			if pen+adv > wrapAt && i > start {
 				if at := xpBreak(glyphs, text, start, i, wholeWords); at > start {
+					// The spaces after the break hang past the line's
+					// edge: they stay on this line so the next one starts
+					// at a word, and the layout leaves them out of its
+					// width.
+					for at < len(glyphs) && xpSpace(text, glyphs[at]) {
+						at++
+					}
 					breaks = append(breaks, at)
 					start, pen = at, 0
-					for k := at; k < i; k++ {
+					for k := at; k < len(glyphs) && k < i; k++ {
 						pen += glyphs[k].Advance
 					}
 				}
@@ -386,6 +400,9 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 	line := func(from, to int) {
 		x := float32(0)
 		for k := from; k < to; k++ {
+			if tabStop > 0 && xpTab(text, glyphs[k]) {
+				glyphs[k].Advance = xpTabAdvance(x, tabStop)
+			}
 			glyphs[k].X = x
 			x += glyphs[k].Advance
 		}

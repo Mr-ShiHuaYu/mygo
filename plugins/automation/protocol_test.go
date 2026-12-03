@@ -376,7 +376,16 @@ func socketPath(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	return filepath.Join(dir, "s")
+	path := filepath.Join(dir, "s")
+	// Windows XP has no AF_UNIX, and the tests below cover a socket file's
+	// properties: its mode and the stale file an app that died leaves.
+	if probe, err := net.Listen("unix", path); err != nil {
+		t.Skip("no AF_UNIX:", err)
+	} else {
+		probe.Close()
+		os.Remove(path)
+	}
+	return path
 }
 
 func TestServe(t *testing.T) {

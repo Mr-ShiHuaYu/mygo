@@ -8,7 +8,11 @@ import "syscall"
 func openLibc() (malloc, free, isMain uintptr, err error) {
 	dll, err := syscall.LoadDLL("ucrtbase.dll")
 	if err != nil {
-		return 0, 0, 0, err
+		// Windows XP predates the Universal C Runtime: msvcrt.dll is the
+		// C library there, and exports the same malloc and free.
+		if dll, err = syscall.LoadDLL("msvcrt.dll"); err != nil {
+			return 0, 0, 0, err
+		}
 	}
 	m, err := dll.FindProc("malloc")
 	if err != nil {

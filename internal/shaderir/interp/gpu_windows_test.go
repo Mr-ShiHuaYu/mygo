@@ -25,7 +25,8 @@ float4 effect(float2 p, Effect e) {
 	return shaderFragment(float4(p, 0, 1), p - e.rect.xy);
 }`
 	if _, err := d3d11.CompileEffect(src); err != nil {
-		t.Fatal(err)
+		// d3dcompiler_47.dll ships with Vista and later; XP has none.
+		t.Skip("no shader compiler:", err)
 	}
 	fx := &scene.Effect{
 		Name:   "shader",

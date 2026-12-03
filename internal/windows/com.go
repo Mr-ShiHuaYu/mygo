@@ -207,6 +207,6 @@ func memStream(data []byte) uintptr {
 		var n uint32
 		comCall(s, 4, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&n))) // IStream::Write
 	}
-	streamRewind(s)
+	streamSeek(s, 0, streamSeekSet, nil)
 	return s
 }

@@ -142,7 +142,7 @@ func initDataSource() {
 				// IDataObject::GetData transfers bytes from zero through the
 				// stream's current position. OLE uses that position as the
 				// length when rendering a stream onto the Win32 clipboard.
-				if failed(comCall(stream, 5, 0, 2, 0)) { // IStream::Seek(0, STREAM_SEEK_END)
+				if failed(streamSeek(stream, 0, streamSeekEnd, nil)) {
 					release(stream)
 					return eFail
 				}
@@ -558,7 +558,7 @@ func oleDataBytes(data uintptr, f uint16) ([]byte, error) {
 
 func readDragStream(stream uintptr) ([]byte, error) {
 	// GetData leaves the cursor at the end of the transferred bytes.
-	if failed(comCall(stream, 5, 0, 0, 0)) { // IStream::Seek(0, STREAM_SEEK_SET)
+	if failed(streamSeek(stream, 0, streamSeekSet, nil)) {
 		return nil, errors.New("mygo: cannot seek drag stream")
 	}
 	var out []byte

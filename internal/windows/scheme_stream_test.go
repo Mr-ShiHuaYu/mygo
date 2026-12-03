@@ -75,10 +75,10 @@ func TestBodyStreamRead(t *testing.T) {
 		t.Errorf("Read at the end = %#x, %d bytes; want S_FALSE, 0", hr, n)
 	}
 	var pos uint64
-	if hr := comCall(s, 5, 0, streamSeekCur, uintptr(unsafe.Pointer(&pos))); hr != sOK || pos != uint64(len(want)) {
+	if hr := streamSeek(s, 0, streamSeekCur, &pos); hr != sOK || pos != uint64(len(want)) {
 		t.Errorf("Seek(0, STREAM_SEEK_CUR) = %#x, %d; want S_OK, %d", hr, pos, len(want))
 	}
-	if hr := comCall(s, 5, 0, streamSeekSet, 0); hr == sOK {
+	if hr := streamSeek(s, 0, streamSeekSet, nil); hr == sOK {
 		t.Error("Seek back to the start succeeded")
 	}
 	if canceled.Load() {

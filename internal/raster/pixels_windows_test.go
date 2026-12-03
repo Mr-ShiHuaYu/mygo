@@ -7,18 +7,6 @@ import (
 	"unsafe"
 )
 
-// memoryBasicInformation is MEMORY_BASIC_INFORMATION.
-type memoryBasicInformation struct {
-	BaseAddress       uintptr
-	AllocationBase    uintptr
-	AllocationProtect uint32
-	PartitionId       uint16
-	RegionSize        uintptr
-	State             uint32
-	Protect           uint32
-	Type              uint32
-}
-
 // TestAllocPixelsOneReservation checks that a frame larger than a heap
 // arena lies in one VirtualAlloc, which SetDIBitsToDevice needs (#690).
 func TestAllocPixelsOneReservation(t *testing.T) {

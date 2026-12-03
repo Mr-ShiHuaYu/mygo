@@ -70,6 +70,7 @@ const (
 	stgtyStream         = 2
 	streamSeekSet       = 0
 	streamSeekCur       = 1
+	streamSeekEnd       = 2
 )
 
 // The callbacks are made once, the first time a response streams: apps

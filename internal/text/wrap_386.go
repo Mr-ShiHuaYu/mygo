@@ -9,6 +9,7 @@ package text
 // that may not start a line nor after one that may not end it.
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -84,6 +85,42 @@ func xpBreak(glyphs []Glyph, text []rune, start, i int, wholeWords bool) int {
 		return start
 	}
 	return i
+}
+
+// xpAdvance is a glyph's advance: shaping's, in pixels, plus any letter
+// spacing. A tab's is worked out per line, once the line knows where it
+// has got to.
+func xpAdvance(text []rune, g shaping.Glyph, letterSpacing float32) float32 {
+	if r := g.ClusterIndex; r >= 0 && r < len(text) && text[r] == '\t' {
+		return 0
+	}
+	return float32(g.Advance)/64 + letterSpacing
+}
+
+// xpTab reports whether a glyph is a tab.
+func xpTab(text []rune, g Glyph) bool {
+	r := g.Cluster
+	return r >= 0 && r < len(text) && text[r] == '\t'
+}
+
+// xpTabAdvance is how far a tab at x reaches: to the next multiple of the
+// tab stop, as a tab stop is a column grid and not a width.
+func xpTabAdvance(x, tabStop float32) float32 {
+	if tabStop <= 0 {
+		return 0
+	}
+	rem := float32(math.Mod(float64(x), float64(tabStop)))
+	if rem < 1e-3 {
+		return tabStop
+	}
+	return tabStop - rem
+}
+
+// xpSpace reports whether a glyph draws a space, whose rune a break may
+// hang at the end of a line.
+func xpSpace(text []rune, g Glyph) bool {
+	r := g.Cluster
+	return r >= 0 && r < len(text) && (text[r] == ' ' || text[r] == '\t')
 }
 
 // canBreakBetween reports whether a line may end between text[r-1] and

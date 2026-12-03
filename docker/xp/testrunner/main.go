@@ -24,13 +24,17 @@ import (
 // heavy are the suites that draw or rasterize enough to take a minute or
 // more on a native machine, and far longer under emulation.
 var heavy = map[string]bool{
-	"root.test.exe":                           true,
-	`ui\ui.test.exe`:                         true,
-	`internal\gpu\internal_gpu.test.exe`:     true,
-	`internal\raster\internal_raster.test.exe`: true,
-	`internal\text\internal_text.test.exe`:   true,
-	`ui\editor\ui_editor.test.exe`:           true,
-	`examples\confetti\examples_confetti.test.exe`: true,
+	"root.test.exe": true,
+	// cmd/mygo builds and runs the CLI against a scratch tree: minutes of
+	// process spawning that the emulator stretches into ten or more.
+	`cmd\mygo\cmd_mygo.test.exe`:                   true,
+	`ui\ui.test.exe`:                               true,
+	`internal\gpu\internal_gpu.test.exe`:           true,
+	`internal\raster\internal_raster.test.exe`:      true,
+	`internal\text\internal_text.test.exe`:         true,
+	`ui\editor\ui_editor.test.exe`:                  true,
+	`examples\confetti\examples_confetti.test.exe`:  true,
+	`examples\wind\examples_wind.test.exe`:          true,
 }
 
 func main() {
