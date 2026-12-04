@@ -43,16 +43,39 @@ SHA256SUMS         校验和
 
 ## 恢复
 
-在新机器上：
+**最少只需 `xp-disk.tar.gz` 一个文件**（823 MB）。另外两个都可以不下：
+
+| 文件 | 要不要下 | 原因 |
+| --- | --- | --- |
+| `xp-disk.tar.gz` | **必须** | 装好的 XP 系统盘，没它就得重装 Windows |
+| `xp-config.tar.gz` | 可不下 | 内容就是仓库里的 `docker/xp/`，`git clone` 后就有了；不打算 clone 才下 |
+| `xp-iso.tar.gz` | 可不下 | 只在重装 XP 时用；系统已经装好了 |
+
+### 方式一：有 git（推荐）
 
 ```bash
 git clone https://github.com/Mr-ShiHuaYu/mygo.git
 cd mygo/docker/xp
-# 把备份的三个 tar.gz + SHA256SUMS 放进 dist/
+mkdir -p dist
+cp ~/Downloads/xp-disk.tar.gz dist/
 ./backup/restore.sh
 ```
 
-脚本会校验和校验 → 解压 → `docker compose build` → 启动 → 等 5900 端口。
+### 方式二：只有备份包，不 clone 仓库
+
+```bash
+mkdir -p ~/mygo-xp && cd ~/mygo-xp
+tar -xzf ~/Downloads/xp-config.tar.gz      # 得到 docker-compose.yml / oem / backup/ ...
+mkdir -p dist
+mv ~/Downloads/xp-disk.tar.gz dist/
+./backup/restore.sh
+```
+
+脚本会：校验和 → 解压（`--sparse`）→ 缺镜像就拉（直连失败自动走腾讯云加速器）
+→ `docker compose build` → 启动 → 等 5900 端口。
+
+**必须在 Linux 或 WSL2 里解压**：Windows 资源管理器/WinRAR 解 tar 会丢掉稀疏
+属性，8 GiB 表观的镜像会变成实打实 8 GiB。放进 NTFS 挂载点也一样。
 
 访问：
 
@@ -65,6 +88,16 @@ cd mygo/docker/xp
 开始 → 运行 → Z:\runall.bat
 ```
 
+`shared/repo/`（约 1 GB 测试二进制）**不在备份里**，跑测试前要先重新投放：
+
+```bash
+GOROOT=/path/to/go-legacy-winxp ./docker/xp/testrunner/build-all-tests.sh /tmp/mygo-xp-tests
+GOROOT=/path/to/go-legacy-winxp ./docker/xp/testrunner/stage-repo.sh /tmp/mygo-xp-tests
+```
+
+`GOROOT` 指向定制过的 Go 工具链（见 [`docs/windows-xp-386.md`](../../docs/windows-xp-386.md)）。
+只想开个 XP 桌面看看，可以跳过这一步。
+
 结果写在 `Z:\test-results\summary.txt`，宿主侧对应
 `docker/xp/shared/test-results/summary.txt`。
 
@@ -72,11 +105,14 @@ cd mygo/docker/xp
 
 2026-12-04 生成，位于 `docker/xp/dist/`：
 
-| 文件 | 大小 | SHA-256 |
-| --- | --- | --- |
-| `xp-disk.tar.gz` | 823 MB | `3248935731fc89de1b6240d7b6f2c852ec37b15b2646491463b3ded4b226d34a` |
-| `xp-iso.tar.gz` | 548 MB | `228b088a2ac605b5908fc8ba5c08537ae80a8f58b4b3b9462b97e8d752fc27a6` |
-| `xp-config.tar.gz` | 9.6 MB | `b6e3f78ebd9781cb65fb34414512bf42b24012ad6b3af8d1cad15335716b3ef9` |
+| 文件 | 大小 |
+| --- | --- |
+| `xp-disk.tar.gz` | 823 MB |
+| `xp-iso.tar.gz` | 548 MB |
+| `xp-config.tar.gz` | 9.6 MB |
+
+校验和以同目录的 `SHA256SUMS` 为准（改脚本后这里不会再过期），
+自检：`sha256sum -c --ignore-missing SHA256SUMS`。
 
 这份备份验证过两件事：
 
