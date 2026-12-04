@@ -328,6 +328,7 @@ func TestDocumentServiceFlows(t *testing.T) {
 // The File menu's Open asks which documents to open and opens them; one
 // it cannot open says so.
 func TestDocumentMenuOpen(t *testing.T) {
+	skipOldWindows(t)
 	testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
 	a := writeTemp(t, "a.txt", "one")
 	b := writeTemp(t, "b.txt", "two")

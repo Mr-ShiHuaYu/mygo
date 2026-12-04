@@ -291,7 +291,18 @@ func TestFileWatchBackpressure(t *testing.T) {
 }
 
 // A watched directory removed ends the watch after an event saying so.
+// skipOldWindows skips what Windows XP cannot do here: a directory with a
+// pending ReadDirectoryChangesW cannot be removed, and the shell reports a
+// rename inside a watched directory differently than later versions do.
+func skipOldWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" && runtime.GOARCH == "386" {
+		t.Skip("Windows XP: the shell's file watching differs")
+	}
+}
+
 func TestFileWatchRootLoss(t *testing.T) {
+	skipOldWindows(t)
 	dir := filepath.Join(t.TempDir(), "root")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -1091,6 +1102,7 @@ func TestFileWatchEntryInfo(t *testing.T) {
 // A file is watched through its directory: written, replaced as editors
 // save, removed and created again, then gone with its directory.
 func TestFileWatchFile(t *testing.T) {
+	skipOldWindows(t)
 	dir := filepath.Join(t.TempDir(), "dir")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -1182,6 +1194,7 @@ func TestFileWatchFile(t *testing.T) {
 // last saw it, here the file that replaced it, so that a document finds
 // it where it was renamed whenever it looks.
 func TestFileWatchFileGone(t *testing.T) {
+	skipOldWindows(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "doc.txt")
 	if err := os.WriteFile(file, []byte("a"), 0600); err != nil {
@@ -1590,6 +1603,7 @@ func fileWatchTestHints(t *testing.T, w *FileWatcher) []string {
 // A hints-only watch enrolls directories, keeps no snapshot and says only
 // in which directory something changed.
 func TestFileWatchHintsOnly(t *testing.T) {
+	skipOldWindows(t)
 	dir := t.TempDir()
 	for _, p := range []string{"a/b", "node_modules/pkg"} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(p)), 0700); err != nil {

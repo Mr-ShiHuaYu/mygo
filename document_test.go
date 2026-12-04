@@ -640,6 +640,7 @@ func TestDocumentRenameToItself(t *testing.T) {
 // looked again: the watch knows only the file replaced, so the document
 // finds the new one by what it read.
 func TestDocumentFollowsReplacedRename(t *testing.T) {
+	skipOldWindows(t)
 	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
 	path := writeTemp(t, "doc.txt", "one")
 	path, _ = filepath.EvalSymlinks(path)
@@ -680,6 +681,7 @@ func TestDocumentFollowsReplacedRename(t *testing.T) {
 // TestDocumentWatchStartFollowsRename renames the file before its watch
 // starts, which then can't: the document follows it all the same.
 func TestDocumentWatchStartFollowsRename(t *testing.T) {
+	skipOldWindows(t)
 	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
 	path := writeTemp(t, "start.txt", "one")
 	path, _ = filepath.EvalSymlinks(path)
@@ -744,6 +746,7 @@ func TestDocumentReloadKeepsTyping(t *testing.T) {
 // in which TestDocumentFollowsReplacedRename's look when the watch started
 // sometimes ran.
 func TestDocumentLookFollowsRename(t *testing.T) {
+	skipOldWindows(t)
 	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
 	path := writeTemp(t, "look.txt", "one")
 	path, _ = filepath.EvalSymlinks(path)

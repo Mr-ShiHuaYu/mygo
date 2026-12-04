@@ -242,6 +242,7 @@ func TestDocumentRecoveryRemovesSessionsWithoutEntries(t *testing.T) {
 // recovery copy: the copy is of the file where it is now, whether the app
 // crashes or quits then.
 func TestDocumentRecoveryFollowsRename(t *testing.T) {
+	skipOldWindows(t)
 	for name, move := range map[string]func(d *Document[string], path string) error{
 		"renamed": func(d *Document[string], path string) error { return d.Rename(filepath.Base(path)) },
 		"by another app": func(d *Document[string], path string) error {
