@@ -130,6 +130,13 @@ func (p *testInstance) exit(t *testing.T) {
 // testInstancePaths returns the socket and the lock file of the app
 // named name, which the test removes when it ends.
 func testInstancePaths(t *testing.T, name string) (socket, lock string) {
+	t.Helper()
+	// Windows XP has no AF_UNIX: there the lock and the channel are a
+	// loopback port, and these tests, which dial and listen on the
+	// socket file the other platforms use, cannot drive them.
+	if network, _ := secondInstanceAddr(singleInstanceKey(name)); network != "unix" {
+		t.Skip("no AF_UNIX: the single-instance lock is a loopback port here")
+	}
 	socket = singleInstanceSocket(singleInstanceKey(name))
 	lock = singleInstanceLockPath(socket)
 	t.Cleanup(func() {

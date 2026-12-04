@@ -85,7 +85,7 @@ func TestFolderCheck(t *testing.T) {
 	comInit(t)
 	dlg := createFileDialog(&clsidFileOpenDialog, &iidIFileOpenDialog)
 	if dlg == 0 {
-		t.Fatal("no IFileOpenDialog")
+		t.Skip("no IFileOpenDialog: Windows XP opens the older shell dialog")
 	}
 	before := len(folderChecks)
 	unadvise := dialogs{}.checkFolders(dlg)
@@ -131,6 +131,9 @@ func TestFolderCheck(t *testing.T) {
 // to, and that other items without a path, as This PC, have none.
 func TestLibraryFolder(t *testing.T) {
 	comInit(t)
+	if !has(procSHCreateItemFromParsingName) {
+		t.Skip("no SHCreateItemFromParsingName: Windows Vista and later")
+	}
 	parse := func(name string) uintptr {
 		t.Helper()
 		var item uintptr

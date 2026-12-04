@@ -3,6 +3,7 @@ package vt
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -23,6 +24,9 @@ func loadLib(t *testing.T) {
 		t.Fatal(err)
 	}
 	path, err := library.Find(manifest)
+	if errors.Is(err, library.ErrNoBuild) {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

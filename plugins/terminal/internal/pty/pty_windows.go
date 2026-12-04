@@ -44,7 +44,7 @@ type sys struct {
 
 func (p *PTY) start(o Options) error {
 	if err := procCreatePseudoConsole.Find(); err != nil {
-		return errors.New("pty: ConPTY needs Windows 10 1809 or later")
+		return ErrNoConPTY
 	}
 	// The console reads what is typed from inR and writes the output to
 	// outW; this side writes to inW and reads outR.

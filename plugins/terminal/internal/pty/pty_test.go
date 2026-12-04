@@ -2,6 +2,7 @@ package pty
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"runtime"
@@ -98,6 +99,9 @@ func TestConPTY(t *testing.T) {
 	}
 	cmd := os.Getenv("COMSPEC")
 	p, err := Start(Options{Path: cmd, Args: []string{"cmd", "/c", "echo hello& exit /b 3"}, Cols: 100, Rows: 30})
+	if errors.Is(err, ErrNoConPTY) {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

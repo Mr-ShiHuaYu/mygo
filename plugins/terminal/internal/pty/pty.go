@@ -7,6 +7,11 @@ import (
 	"sync"
 )
 
+// ErrNoConPTY is what Start returns where the system has no ConPTY:
+// Windows XP through 10 1803, whose console only takes a window's own
+// handle. A program that needs a pty skips there.
+var ErrNoConPTY = errors.New("pty: ConPTY needs Windows 10 1809 or later")
+
 // Options describe a process to start in a pseudo-terminal.
 type Options struct {
 	// Path is the program; Args its arguments, with Args[0] what the

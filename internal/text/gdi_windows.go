@@ -370,6 +370,9 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 	}
 	var breaks []int
 	if width > 0 {
+		// Where a line may break at all: the paragraph's, once, rather
+		// than a scan back through every candidate at each overflow.
+		legal := xpBreaks(text, style, spans)
 		start, pen := 0, float32(0)
 		for i := 0; i < len(glyphs); i++ {
 			adv := glyphs[i].Advance
@@ -377,7 +380,23 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 				adv = xpTabAdvance(pen, tabStop)
 			}
 			if pen+adv > wrapAt && i > start {
-				if at := xpBreak(glyphs, text, start, i, wholeWords); at > start {
+				at := xpBreak(glyphs, text, legal, start, i, wholeWords)
+				if at <= start {
+					// No break inside what precedes. A word wider than a
+					// line breaks at i anyway, as CSS's overflow-wrap has
+					// it; one that fits on a line of its own lets this
+					// line overflow to its end instead of splitting the
+					// word, as the languages that keep words whole wrap.
+					// Words kept whole never split at all.
+					if wholeWords {
+						at = 0
+					} else if xpWordWidth(glyphs, text, legal, start) > wrapAt+1 {
+						at = i
+					} else {
+						at = 0
+					}
+				}
+				if at > start {
 					// The spaces after the break hang past the line's
 					// edge: they stay on this line so the next one starts
 					// at a word, and the layout leaves them out of its

@@ -2,6 +2,7 @@ package terminal
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -25,12 +26,17 @@ var load struct {
 	err  error
 }
 
+// ErrUnsupported is what Load returns on a platform the plugin has no
+// build of libghostty-vt for, Windows/386 among them: the terminal does
+// not run there, and its tests skip rather than fail.
+var ErrUnsupported = errors.New("terminal: not supported on this platform")
+
 // Load loads libghostty-vt, once, from LibraryPath. New calls it; call it
 // earlier to report a missing library before showing a terminal.
 func Load() error {
 	load.once.Do(func() {
 		if !vt.Supported {
-			load.err = fmt.Errorf("terminal: not supported on %s/%s", runtime.GOOS, runtime.GOARCH)
+			load.err = fmt.Errorf("%w: %s/%s", ErrUnsupported, runtime.GOOS, runtime.GOARCH)
 			return
 		}
 		load.path, load.err = LibraryPath()

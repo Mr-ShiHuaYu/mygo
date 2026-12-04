@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image/png"
 	"math"
@@ -19,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/internal/wait"
+	"github.com/egoist/mygo/plugins/terminal/internal/library"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -36,6 +38,9 @@ func loadLib(t *testing.T) {
 		t.Skip("downloads libghostty-vt")
 	}
 	if err := Load(); err != nil {
+		if errors.Is(err, ErrUnsupported) || errors.Is(err, library.ErrNoBuild) {
+			t.Skip(err)
+		}
 		t.Fatal(err)
 	}
 }

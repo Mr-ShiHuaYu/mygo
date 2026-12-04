@@ -24,8 +24,10 @@ func needSQLite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires the plugin's native module")
 	}
-	if err := Load(); err != nil && strings.Contains(err.Error(), "mygo native build") {
-		t.Skip(err)
+	if err := Load(); err != nil {
+		if errors.Is(err, errors.ErrUnsupported) || strings.Contains(err.Error(), "mygo native build") {
+			t.Skip(err)
+		}
 	}
 }
 

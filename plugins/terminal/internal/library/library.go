@@ -6,6 +6,7 @@ package library
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -31,6 +32,11 @@ type nativeFile struct {
 	SHA256 string `json:"sha256"`
 }
 
+// ErrNoBuild is what Find returns where the manifest names no build of
+// libghostty-vt for this platform. Windows/386 is one: the plugin has no
+// build for it, so its tests skip there rather than fail.
+var ErrNoBuild = errors.New("no build for this platform")
+
 // library returns the build of libghostty-vt for this platform that the
 // manifest names.
 func library(manifest []byte) (nativeFile, error) {
@@ -44,7 +50,7 @@ func library(manifest []byte) (nativeFile, error) {
 			return f, nil
 		}
 	}
-	return nativeFile{}, fmt.Errorf("terminal: libghostty-vt has no build for %s", target)
+	return nativeFile{}, fmt.Errorf("terminal: libghostty-vt has no build for %s: %w", target, ErrNoBuild)
 }
 
 // Find returns the libghostty-vt that manifest names for this platform,

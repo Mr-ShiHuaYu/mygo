@@ -482,6 +482,9 @@ func samePath(a, b string) bool {
 }
 
 func TestTrashSinkNotesOnlyPermanentDeletes(t *testing.T) {
+	if !has(procSHCreateItemFromParsingName) {
+		t.Skip("no SHCreateItemFromParsingName: Windows Vista and later")
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	procCoInitializeEx.Call(0, coinitApartmentThreaded)
