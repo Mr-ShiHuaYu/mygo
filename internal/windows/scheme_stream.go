@@ -212,16 +212,17 @@ func bodyStreamRead(this, pv, cb, pcbRead uintptr) uintptr {
 	return stgEReadFault
 }
 
-// bodyStreamSeek is IStream::Seek. The body can't be sought: only the
+// bodyStreamSeekAt is IStream::Seek. The body can't be sought: only the
 // moves that stay where the stream is succeed, which tell its position.
-func bodyStreamSeek(this, move, origin, newPos uintptr) uintptr {
+// bodyStreamSeek, its callback, passes the 64-bit move as its ABI has it.
+func bodyStreamSeekAt(this uintptr, move int64, origin, newPos uintptr) uintptr {
 	s := lookupBodyStream(this)
 	if s == nil {
 		return eUnexpected
 	}
 	switch {
-	case int64(move) == 0 && uint32(origin) == streamSeekCur,
-		int64(move) == s.pos && uint32(origin) == streamSeekSet:
+	case move == 0 && uint32(origin) == streamSeekCur,
+		move == s.pos && uint32(origin) == streamSeekSet:
 	default:
 		return stgEInvalidFunction
 	}

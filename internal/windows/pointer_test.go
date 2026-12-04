@@ -9,9 +9,13 @@ import (
 	"github.com/egoist/mygo/internal/platform"
 )
 
-// The pointer structs are laid out as Windows's headers lay them out on
-// 64-bit Windows.
+// TestPointerInfoLayout checks the layouts of the pointer structs against
+// Windows's headers, whose handle fields are pointers: 32-bit Windows has
+// them 4 bytes wide, and the offsets of what follows differ.
 func TestPointerInfoLayout(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		t.Skip("the 64-bit layout")
+	}
 	if n := unsafe.Sizeof(pointerInfo{}); n != 96 {
 		t.Errorf("POINTER_INFO is %d bytes, want 96", n)
 	}
