@@ -28,6 +28,8 @@ docker/xp/shared/tests-done.txt
 docker/xp/shared/*.log
 docker/xp/shared/*.exe
 docker/xp/oem/*.exe
+# run-all.sh builds the runner next to its source so stage-repo.sh can copy it.
+docker/xp/testrunner/*.exe
 docker/xp/shared/.keep
 docker/xp/shared/mygo-result.txt
 docker/xp/shared/mygo-smoke.out

@@ -7,7 +7,10 @@
 #
 # Usage: GOROOT=/path/to/go-legacy-winxp ./build-all-tests.sh [out-dir]
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
+# Everything below is relative to the repository, and the go.mod check keeps
+# a wrong working directory from building somebody else's tree.
+[ -f go.mod ] || { echo "$0: run from the repository root" >&2; exit 1; }
 
 : "${GOROOT:?set GOROOT to the Windows XP aware Go toolchain}"
 export GOTOOLCHAIN=local GOOS=windows GOARCH=386 CGO_ENABLED=0

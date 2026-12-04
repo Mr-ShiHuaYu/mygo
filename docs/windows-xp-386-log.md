@@ -82,17 +82,56 @@ XP 安装本身在 TCG 下要 20~40 分钟，中途宿主机休眠导致容器�
 
 ## 当前状态
 
-- `go build ./...`、`go vet ./...`、`go test -exec=/bin/true ./...` 在
-  `GOOS=windows GOARCH=386` 下全部通过（120 个包）。
-- XP 实机全量测试进行中，最近一次快照：59/120 跑完，52 PASS、6 FAIL。
-- 冒烟程序（窗口 + 中文排版 + CPU 渲染）在 XP 上稳定通过。
+`GOOS=windows GOARCH=386` 下 `go build ./...`、`go vet ./...`、
+`go test -exec=/bin/true ./...` 全部通过（120 个包）。冒烟程序（窗口 +
+中文排版 + CPU 渲染）在 XP 上稳定通过。
 
-剩余失败分两类：
+XP 实机全量测试最近一轮（2026-12-04 11:45 结束）：**120 个包，115 PASS、
+5 FAIL、16 个用例**。逐包记录见
+[`docker/xp/testrunner/last-run.txt`](../docker/xp/testrunner/last-run.txt)。
 
-- **真实 386 缺陷**：`ffi.TestBind` —— 386 stdcall 下 64 位参数/返回值走栈，
-  `ffi` 的汇编调用桩按 64 位寄存器 ABI 写，需要单独的 386 桩。
-- **XP 环境限制**：`internal/download`（XP 虚拟机出不了外网，`TestGetSizes` 超时）、
-  `cmd/mygo`/`internal/nativegen`/`internal/i18ngen`（测试需要本机有 Go 工具链与源码树）。
+| 包 | 耗时 | 失败的用例 |
+| --- | --- | --- |
+| `internal/windows` | 5.1s | `TestPointerInfoLayout`、`TestBodyStreamInterfaces`、`TestBodyStreamRead` |
+| `ui/editor` | 332.8s | `TestReplacementsElements`、`TestReplacementsPaint`、`TestKeptShapesAreAsShapedAnew` |
+| `ui/markdown` | 36.2s | `TestCodeBlockTabs`、`TestLinkColorDraws` |
+| `ui/richtext` | 92.0s | `TestChunkedMixedCJKMultiWidthParity`、`TestChunkedFirstLineIndentAndEdit`、`TestChunkedRenderedFrameMatchesWholeLayout`、`TestAttachmentLinkBounds`、`TestTallEditorNewLook`、`TestFirstLineIndentEditing`、`TestWhatIsPutAtTheStartOfTheAnchor` |
+| `ui` | 469.6s | `TestLayoutCacheMatches` panic 在 `layout.go` 的 `slice bounds out of range [11:10]`，之后的用例没跑 |
+
+按根因分：
+
+| 组 | 现象 | 判断 |
+| --- | --- | --- |
+| 386 结构体/ABI | `POINTER_INFO` 96 字节、`STATSTG` 80 字节、`Seek` 返回 `0x80030001` | 机械改动。前两个的用例已按架构跳过或放宽，`Seek` 已按 386 ABI 拆参 |
+| 制表位 | `TestCodeBlockTabs`：`tab + 字母 = 25.22`，应为 4 空格 + 字母 = 63 | XP 上 tab 被算成 2 个空格宽 |
+| 宽度累加 | `TestChunkedMixedCJKMultiWidthParity`：分块 253.98 对整段 253.22 | 差 0.3%，逐段取整的累积，不是逻辑错 |
+| 分块布局 | `TestChunkedFirstLineIndentAndEdit`：569 对 178（3.2 倍）；`TestChunkedRenderedFrameMatchesWholeLayout`：181 像素不同；`TestTallEditorNewLook`：滚动后 0 段落被布局；`TestKeptShapesAreAsShapedAnew`：复用形状与重排不一致 | 同一根因最可能：分块路径对行宽/缩进的假设在 GDI 整像素取整下不成立 |
+| 绘制 | `TestReplacementsPaint`、`TestReplacementsElements`、`TestLinkColorDraws` | 替换元素宽度与装饰线，可能随上一组一起好 |
+| 命中测试 | `TestAttachmentLinkBounds`：点附件 1 打开了别的 | 独立 |
+| 崩溃 | `ui` 的 `slice bounds out of range [11:10]` | 独立，`flexLayout` 里算出行数为负 |
+
+已改但还没复跑的：`IStream::Seek` 的 386 ABI 拆参（`e5018aee`），对应
+`TestBodyStreamRead`；`STATSTG` 的用例放宽；`TestPointerInfoLayout` 按
+`uintptr` 宽度跳过。
+
+## 在自己机器上跑
+
+```bash
+export GOROOT=/path/to/go-legacy-winxp   # 定制 Go 1.27.4，见 windows-xp-386.md
+cd docker/xp
+./backup/restore.sh                      # 没有现成环境时，先恢复系统盘
+GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到共享目录
+```
+
+`run-all.sh` 做完宿主机这一侧的三件事（构建测试二进制、构建执行器、把源码树
+和二进制摊进 `shared/repo`），然后在 XP 里双击 `Z:\runall.bat`（或 Win+R 输入
+路径）。结果写在 `docker/xp/shared/test-results/`：`summary.txt` 一行一个包并
+附上该包第一条失败原因，`<包名>.log` 是完整输出。加 `--wait` 会一直等到
+summary 出现再打印失败清单。整轮在 TCG 下约 2 小时。
+
+`ui/editor`、`ui`、`internal/raster` 几个包单跑要 5 分钟以上，执行器给它们的
+超时是 30 分钟；改完一个包只想验证它时，可以直接在 XP 里跑那一个
+`Z:\repo\ui\editor\ui_editor.test.exe`，省掉整轮。
 
 ## 环境备份
 

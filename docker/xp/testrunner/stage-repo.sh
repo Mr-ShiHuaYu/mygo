@@ -8,7 +8,10 @@
 #
 # Usage: GOROOT=... ./stage-repo.sh <bin-dir> [share-repo-dir]
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
+# Everything below is relative to the repository, and the go.mod check keeps
+# a wrong working directory from building somebody else's tree.
+[ -f go.mod ] || { echo "$0: run from the repository root" >&2; exit 1; }
 
 BINS=${1:?usage: stage-repo.sh <bin-dir> [share-repo-dir]}
 OUT=${2:-docker/xp/shared/repo}

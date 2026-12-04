@@ -1,0 +1,136 @@
+mygo XP test run: 120 packages
+started: 2026-12-04 02:59:05
+
+PASS   audio\aac\audio_aac.test.exe                        3.0s
+PASS   audio\audio.test.exe                               33.1s
+PASS   audio\flac\audio_flac.test.exe                      3.4s
+PASS   audio\mp3\audio_mp3.test.exe                        1.7s
+PASS   audio\mp4\audio_mp4.test.exe                        2.1s
+PASS   audio\vorbis\audio_vorbis.test.exe                  1.5s
+PASS   cmd\mygo\cmd_mygo.test.exe                          3.5s
+PASS   examples\blackhole\examples_blackhole.test.exe      4.4s
+PASS   examples\chart-streaming\examples_chart-streaming.test.exe      7.9s
+PASS   examples\chat-glow\examples_chat-glow.test.exe     12.4s
+PASS   examples\code-editor\examples_code-editor.test.exe      4.9s
+PASS   examples\confetti\examples_confetti.test.exe      135.8s
+PASS   examples\counter-native\examples_counter-native.test.exe      4.0s
+PASS   examples\effort-slider\examples_effort-slider.test.exe     10.3s
+PASS   examples\farm\examples_farm.test.exe               50.6s
+PASS   examples\gallery\examples_gallery.test.exe         10.2s
+PASS   examples\launcher\examples_launcher.test.exe        2.3s
+PASS   examples\loading\examples_loading.test.exe          6.3s
+PASS   examples\markdown-chat\examples_markdown-chat.test.exe      4.0s
+PASS   examples\mayoi\examples_mayoi.test.exe             60.2s
+PASS   examples\native-module\modules\language\examples_native-module_modules_language.test.exe      2.3s
+PASS   examples\notes\examples_notes.test.exe              5.2s
+PASS   examples\permissionflow\examples_permissionflow.test.exe      4.0s
+PASS   examples\piano\examples_piano.test.exe              6.3s
+PASS   examples\render\examples_render.test.exe           10.5s
+PASS   examples\rust-native\adder\examples_rust-native_adder.test.exe      2.9s
+PASS   examples\sf-symbols\examples_sf-symbols.test.exe      5.0s
+PASS   examples\timeline\examples_timeline.test.exe        4.8s
+PASS   examples\vibrancy\examples_vibrancy.test.exe        4.7s
+PASS   examples\video\examples_video.test.exe              4.8s
+PASS   examples\wind\examples_wind.test.exe              120.6s
+PASS   ffi\ffi.test.exe                                    3.5s
+PASS   i18n\i18n.test.exe                                 39.3s
+PASS   internal\accelerator\internal_accelerator.test.exe      1.4s
+PASS   internal\automationcli\internal_automationcli.test.exe      6.8s
+PASS   internal\bridge\internal_bridge.test.exe            1.4s
+PASS   internal\contentrules\internal_contentrules.test.exe      2.0s
+PASS   internal\diff\internal_diff.test.exe                1.7s
+PASS   internal\download\internal_download.test.exe      105.1s
+PASS   internal\e2e\internal_e2e.test.exe                  4.7s
+PASS   internal\gamut\internal_gamut.test.exe              1.4s
+PASS   internal\gpu\d3d11\device\internal_gpu_d3d11_device.test.exe      1.3s
+PASS   internal\gpu\d3d11\internal_gpu_d3d11.test.exe     13.2s
+PASS   internal\gpu\internal_gpu.test.exe                465.1s
+PASS   internal\i18ngen\internal_i18ngen.test.exe          1.7s
+PASS   internal\idlemem\internal_idlemem.test.exe          1.3s
+PASS   internal\keepstate\internal_keepstate.test.exe      1.7s
+PASS   internal\l10n\internal_l10n.test.exe                2.4s
+PASS   internal\menuicon\internal_menuicon.test.exe        1.5s
+PASS   internal\mobile\android\internal_mobile_android.test.exe      1.3s
+PASS   internal\mobile\internal_mobile.test.exe            1.6s
+PASS   internal\mobile\wire\gen\internal_mobile_wire_gen.test.exe      1.6s
+PASS   internal\mobile\wire\internal_mobile_wire.test.exe      1.4s
+PASS   internal\nativegen\internal_nativegen.test.exe      2.5s
+PASS   internal\nativelib\internal_nativelib.test.exe      1.9s
+PASS   internal\nsis\internal_nsis.test.exe                4.0s
+PASS   internal\pacing\internal_pacing.test.exe            1.0s
+PASS   internal\platform\internal_platform.test.exe        1.9s
+PASS   internal\raster\internal_raster.test.exe          282.0s
+PASS   internal\rope\internal_rope.test.exe                6.0s
+PASS   internal\scene\internal_scene.test.exe              2.2s
+PASS   internal\schemehost\internal_schemehost.test.exe      1.0s
+PASS   internal\schemestream\internal_schemestream.test.exe      1.3s
+PASS   internal\shader\internal_shader.test.exe            7.2s
+PASS   internal\shaderir\internal_shaderir.test.exe        1.9s
+PASS   internal\shaderir\interp\internal_shaderir_interp.test.exe      2.4s
+PASS   internal\svg\internal_svg.test.exe                  2.1s
+PASS   internal\text\internal_text.test.exe               20.4s
+PASS   internal\tsgen\internal_tsgen.test.exe              3.2s
+PASS   internal\uigen\internal_uigen.test.exe              1.4s
+PASS   internal\uimigrate\internal_uimigrate.test.exe      1.9s
+PASS   internal\uivet\internal_uivet.test.exe              1.3s
+PASS   internal\unsupported\internal_unsupported.test.exe      1.0s
+PASS   internal\update\internal_update.test.exe           29.1s
+PASS   internal\vec\internal_vec.test.exe                  1.0s
+PASS   internal\wait\internal_wait.test.exe                0.9s
+PASS   internal\watchdriver\internal_watchdriver.test.exe      0.8s
+PASS   internal\webview2\internal_webview2.test.exe        1.4s
+FAIL   internal\windows\internal_windows.test.exe          5.1s  (exit status 2)
+       --- FAIL: TestPointerInfoLayout (0.00s)
+PASS   native\internal\roundtrip\native_internal_roundtrip.test.exe      3.2s
+PASS   native\internal\roundtrip\uses\native_internal_roundtrip_uses.test.exe      2.5s
+PASS   native\native.test.exe                              1.9s
+PASS   netproxy\netproxy.test.exe                          4.2s
+PASS   plugins\automation\cmd\mygo-automation\plugins_automation_cmd_mygo-automation.test.exe      1.3s
+PASS   plugins\automation\plugins_automation.test.exe      2.3s
+PASS   plugins\background\plugins_background.test.exe      2.2s
+PASS   plugins\fetch\plugins_fetch.test.exe                4.3s
+PASS   plugins\game\gamepad\plugins_game_gamepad.test.exe      1.3s
+PASS   plugins\game\plugins_game.test.exe                 25.5s
+PASS   plugins\glass\plugins_glass.test.exe               35.8s
+PASS   plugins\loading\plugins_loading.test.exe           62.1s
+PASS   plugins\permissionflow\plugins_permissionflow.test.exe      2.4s
+PASS   plugins\preferences\plugins_preferences.test.exe      2.3s
+PASS   plugins\render\plugins_render.test.exe             25.6s
+PASS   plugins\sfsymbols\plugins_sfsymbols.test.exe        3.6s
+PASS   plugins\sqlite\plugins_sqlite.test.exe              2.1s
+PASS   plugins\terminal\internal\pty\plugins_terminal_internal_pty.test.exe      1.3s
+PASS   plugins\terminal\internal\vt\plugins_terminal_internal_vt.test.exe      2.3s
+PASS   plugins\terminal\plugins_terminal.test.exe          3.5s
+PASS   plugins\updater\internal\frontend\plugins_updater_internal_frontend.test.exe      2.1s
+PASS   plugins\updater\internal\markdown\plugins_updater_internal_markdown.test.exe      1.2s
+PASS   plugins\updater\native\plugins_updater_native.test.exe      5.4s
+PASS   plugins\updater\plugins_updater.test.exe            4.3s
+PASS   plugins\watch\plugins_watch.test.exe                2.4s
+PASS   plugins\websocket\plugins_websocket.test.exe        5.2s
+PASS   root.test.exe                                     120.4s
+PASS   transfer\transfer.test.exe                          1.4s
+PASS   ui\chart\ui_chart.test.exe                         22.5s
+PASS   ui\command\ui_command.test.exe                      5.8s
+FAIL   ui\editor\ui_editor.test.exe                      332.8s  (exit status 1)
+       --- FAIL: TestReplacementsElements (0.13s)
+PASS   ui\golden\ui_golden.test.exe                        3.7s
+PASS   ui\markdown\parser\ui_markdown_parser.test.exe    117.3s
+FAIL   ui\markdown\ui_markdown.test.exe                   36.2s  (exit status 1)
+       --- FAIL: TestCodeBlockTabs (0.39s)
+PASS   ui\mobile\ui_mobile.test.exe                       16.1s
+PASS   ui\netimage\ui_netimage.test.exe                   12.0s
+FAIL   ui\richtext\ui_richtext.test.exe                   92.0s  (exit status 1)
+       --- FAIL: TestChunkedMixedCJKMultiWidthParity (1.21s)
+PASS   ui\shader\ui_shader.test.exe                       20.7s
+FAIL   ui\ui.test.exe                                    469.6s  (exit status 2)
+       --- FAIL: TestContentTransitionAcrossFontFlush (10.05s)
+PASS   ui\video\ui_video.test.exe                          5.0s
+PASS   website\docs-demo\website_docs-demo.test.exe       17.7s
+
+TOTAL 120  PASS 115  FAIL 5
+FAILED:
+  - internal\windows\internal_windows.test.exe
+  - ui\editor\ui_editor.test.exe
+  - ui\markdown\ui_markdown.test.exe
+  - ui\richtext\ui_richtext.test.exe
+  - ui\ui.test.exe
