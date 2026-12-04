@@ -42,6 +42,11 @@ func TestLoadExample(t *testing.T) {
 }
 
 func TestModuleUsingAnother(t *testing.T) {
+	// Resolving a type of another package goes through `go list`: without a
+	// toolchain the dep looks like it has no implementation.
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no Go toolchain to resolve the module's deps:", err)
+	}
 	m, err := Load("../../examples/native-module/modules/places")
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +73,9 @@ func TestModuleUsingAnother(t *testing.T) {
 // TestExampleUpToDate checks that the example's generated files are those
 // the generator writes now.
 func TestExampleUpToDate(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no Go toolchain to resolve the example's deps:", err)
+	}
 	stale, err := Stale(example)
 	for _, m := range []string{"places", "motion"} {
 		more, err := Stale("../../examples/native-module/modules/" + m)

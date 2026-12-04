@@ -41,6 +41,9 @@ func TestMessage(t *testing.T) {
  if got := Example("a", "b", "c", "d", "e", "f", "g", "h"); got != "a b c d e f g h" { t.Fatal(got) }
 }`))
 	t.Run("Go", func(t *testing.T) {
+		if _, err := exec.LookPath("go"); err != nil {
+			t.Skip("no Go toolchain to compile the generated Go:", err)
+		}
 		cmd := exec.Command("go", "test", "-mod=mod", ".")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GOWORK=off")
