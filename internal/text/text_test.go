@@ -71,7 +71,19 @@ func TestLayoutNewlinesAndEmpty(t *testing.T) {
 // TestLayoutTrailingLineSeparator verifies that a paragraph ending with
 // U+2028 lays out a trailing empty line matching trailing newline semantics,
 // with caret placement and hit-testing on that line.
+// skipXPLayout skips what Windows XP's text stack cannot do: it has no
+// bidirectional algorithm, so Arabic runs lay out left to right; no colour
+// emoji font; and a font set of its own, without Segoe UI or Consolas. The
+// GDI path shapes and wraps, while bidi and emoji came with DirectWrite.
+func skipXPLayout(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" && runtime.GOARCH == "386" {
+		t.Skip("Windows XP: no bidirectional layout, colour emoji, or those fonts")
+	}
+}
+
 func TestLayoutTrailingLineSeparator(t *testing.T) {
+	skipXPLayout(t)
 	s := Shared()
 	l := s.Layout(Params{Text: "alpha\u2028", Style: Style{Size: 14}})
 	if len(l.Lines) != 2 {
@@ -797,6 +809,7 @@ func TestRightToLeft(t *testing.T) {
 // line in visual order: X ascends along the line, and through a
 // right-to-left run the clusters descend, the glyphs marked RTL.
 func TestGlyphsInVisualOrder(t *testing.T) {
+	skipXPLayout(t)
 	s := Shared()
 	for _, p := range []Params{
 		{Text: "中文 hello שלום，مرحبا world。", NoWrap: true, KeepSpaces: true},
@@ -1115,6 +1128,7 @@ func TestTruncateMiddleGraphemes(t *testing.T) {
 }
 
 func TestTruncateMiddleRTL(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	s.UseTruncateMiddle()
 	for _, text := range []string{
@@ -1280,6 +1294,7 @@ func TestTruncateStartGraphemes(t *testing.T) {
 }
 
 func TestTruncateStartRTL(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	s.UseTruncateStart()
 	for _, text := range []string{
@@ -1382,6 +1397,7 @@ func TestTruncateStartEnds(t *testing.T) {
 }
 
 func TestColorEmoji(t *testing.T) {
+	skipXPLayout(t)
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		t.Skip("emoji fonts vary")
 	}
@@ -1397,6 +1413,7 @@ func TestColorEmoji(t *testing.T) {
 // ⏺, draw in the text's color though only a color font has them, and that
 // emoji and those with the emoji presentation selector draw in color.
 func TestTextPresentation(t *testing.T) {
+	skipXPLayout(t)
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		t.Skip("emoji fonts vary")
 	}
@@ -1582,6 +1599,7 @@ func TestRegisterFontUnderGivenFamilies(t *testing.T) {
 // under it, whichever came first, as Selawik's Light and Semilight need
 // (#1224).
 func TestRegisterFontUnderOwnFamily(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	if err := s.RegisterFont(gomediumitalic.TTF, "MyGo Test Given Medium Italic"); err != nil {
 		t.Fatal(err)
@@ -1605,6 +1623,7 @@ func TestRegisterFontUnderOwnFamily(t *testing.T) {
 // it registered it with, or its own, then the system's, telling the
 // monospaced ones, and lists the system's again after RegisterFont.
 func TestFontFamilies(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	if err := s.RegisterFont(goregular.TTF, "MyGo Test Families"); err != nil {
 		t.Fatal(err)
@@ -1670,6 +1689,7 @@ func TestFontFamilies(t *testing.T) {
 // TestUIFamily gives system-ui the desktop's interface font where the
 // engine takes it, as Pango does: the family before fontconfig's default.
 func TestUIFamily(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	if err := s.RegisterFont(goregular.TTF, "MyGo Test UI"); err != nil {
 		t.Fatal(err)
@@ -1930,6 +1950,7 @@ func TestSpanPadding(t *testing.T) {
 // spans, or broken across lines, takes its padding at its ends only,
 // while boxes side by side keep their own.
 func TestSpanPaddingSlice(t *testing.T) {
+	skipXPLayout(t)
 	s := newSystem()
 	const text = "See Ctrl K now"
 	const pad = 6

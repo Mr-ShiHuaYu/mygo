@@ -35,7 +35,13 @@ func xpBreaks(text []rune, style Style, spans []Span) []bool {
 // break before it, or start when there is none, for the caller to decide
 // between overflowing and splitting the word. With wholeWords, only
 // spaces and soft hyphens are breaks, so that a word is never split.
-func xpBreak(glyphs []Glyph, text []rune, breaks []bool, start, i int, wholeWords bool) int {
+func xpBreak(glyphs []Glyph, text []rune, breaks []bool, start, i int, wholeWords, rtl bool) int {
+	// A space that does not fit ends the line: the spaces after a break
+	// hang past its edge, and the caller keeps them on the line. Not in a
+	// right-to-left line, whose glyphs run the other way.
+	if !wholeWords && !rtl && i < len(glyphs) && xpSpace(text, glyphs[i]) {
+		return i
+	}
 	for k := i; k > start; k-- {
 		if k >= len(glyphs) {
 			continue

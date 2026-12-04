@@ -1803,7 +1803,7 @@ func TestFileWatchHintsOnlyThroughSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("a", filepath.Join(dir, "d")); err != nil {
-		t.Fatal(err)
+		t.Skip(err) // Windows without the right to make symlinks
 	}
 	fileWatchTestNotice(t, w, "d", platform.FileWatchNotice{Name: "x", Kind: platform.FileWatchCreate})
 	fileWatchTestNotice(t, w, ".", platform.FileWatchNotice{Name: "d", Kind: platform.FileWatchCreate})

@@ -5,6 +5,7 @@ package mygo
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,9 @@ func TestWriteTypeScriptBindsNothing(t *testing.T) {
 // service: the content's type and the state. (Without the sources, as in
 // a test binary run elsewhere, parameters are named arg0.)
 func TestDocumentServiceTypeScript(t *testing.T) {
+	if !sourceTreeOnDisk() {
+		t.Skip("the binary's source tree is not on this machine")
+	}
 	ipc.Lock()
 	services, events := ipc.services, ipc.events
 	ipc.services, ipc.events = nil, nil
@@ -76,4 +80,26 @@ func TestDocumentServiceTypeScript(t *testing.T) {
 			t.Errorf("the client lacks %q:\n%s", want, src)
 		}
 	}
+}
+
+// sourceTreeOnDisk reports whether the source files the test binary was
+// built from are readable here. Parameter names come from the sources'
+// syntax trees, which the binary locates by its build paths: on another
+// machine, as Windows XP reading a tree staged elsewhere, they are gone
+// and every name falls back to argN.
+func sourceTreeOnDisk() bool {
+	pc, _, _, ok := runtime.Caller(0)
+	if !ok {
+		return false
+	}
+	fn := runtime.FuncForPC(pc)
+	if fn == nil {
+		return false
+	}
+	file, _ := fn.FileLine(pc)
+	if file == "" {
+		return false
+	}
+	_, err := os.Stat(file)
+	return err == nil
 }

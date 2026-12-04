@@ -39,8 +39,8 @@ type xpface struct {
 	// decorations' offsets above the baseline and thicknesses, as
 	// fractions of the em.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
-	mu                                                  sync.Mutex
-	cache                                               map[float32]*Font
+	mu                                                   sync.Mutex
+	cache                                                map[float32]*Font
 }
 
 // xpfamily is one loaded system font family.
@@ -352,7 +352,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 				// Runes is the layout's: it counts the runes a cluster
 				// covers, and leaves an ellipsis's glyph at zero.
 				Runes: 0,
-				RTL:     rtl,
+				RTL:   rtl,
 			})
 		}
 	}
@@ -380,7 +380,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 				adv = xpTabAdvance(pen, tabStop)
 			}
 			if pen+adv > wrapAt && i > start {
-				at := xpBreak(glyphs, text, legal, start, i, wholeWords)
+				at := xpBreak(glyphs, text, legal, start, i, wholeWords, rtl)
 				if at <= start {
 					// No break inside what precedes. A word wider than a
 					// line breaks at i anyway, as CSS's overflow-wrap has
@@ -485,10 +485,18 @@ func (e *xpEngine) glyph(f *Font, id uint32, scale, dx float32, shade Shade, sub
 	for _, seg := range outline.Segments {
 		for _, p := range seg.ArgsSlice() {
 			x, y := float32(p.X)*s+dx, -float32(p.Y)*s
-			if x < minX { minX = x }
-			if y < minY { minY = y }
-			if x > maxX { maxX = x }
-			if y > maxY { maxY = y }
+			if x < minX {
+				minX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y > maxY {
+				maxY = y
+			}
 		}
 	}
 	if minX > maxX || minY > maxY {
@@ -510,13 +518,20 @@ func (e *xpEngine) glyph(f *Font, id uint32, scale, dx float32, shade Shade, sub
 		args := seg.ArgsSlice()
 		switch seg.Op {
 		case ot.SegmentOpMoveTo:
-			x, y := px(args[0]); e.outline.MoveTo(x, y)
+			x, y := px(args[0])
+			e.outline.MoveTo(x, y)
 		case ot.SegmentOpLineTo:
-			x, y := px(args[0]); e.outline.LineTo(x, y)
+			x, y := px(args[0])
+			e.outline.LineTo(x, y)
 		case ot.SegmentOpQuadTo:
-			x1, y1 := px(args[0]); x2, y2 := px(args[1]); e.outline.QuadTo(x1, y1, x2, y2)
+			x1, y1 := px(args[0])
+			x2, y2 := px(args[1])
+			e.outline.QuadTo(x1, y1, x2, y2)
 		case ot.SegmentOpCubeTo:
-			x1, y1 := px(args[0]); x2, y2 := px(args[1]); x3, y3 := px(args[2]); e.outline.CubeTo(x1, y1, x2, y2, x3, y3)
+			x1, y1 := px(args[0])
+			x2, y2 := px(args[1])
+			x3, y3 := px(args[2])
+			e.outline.CubeTo(x1, y1, x2, y2, x3, y3)
 		}
 	}
 	e.outline.ClosePath()
