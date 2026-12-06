@@ -87,7 +87,13 @@ func xpAdvance(text []rune, g shaping.Glyph, letterSpacing float32) float32 {
 	if r := g.ClusterIndex; r >= 0 && r < len(text) && text[r] == '\t' {
 		return 0
 	}
-	return float32(g.Advance)/64 + letterSpacing
+	// GDI gives a run's advances in whole pixels, and so does this: a
+	// glyph's kerned advance is quantized, which keeps a line shaped on
+	// its own as wide as the same line shaped inside its paragraph. The
+	// alternative -- HarfBuzz's 1/64 pixels -- makes the two differ by a
+	// kern pair at each chunk's first glyph, and a line that then breaks
+	// one word apart.
+	return float32(math.Round(float64(g.Advance)/64)) + letterSpacing
 }
 
 // xpTab reports whether a glyph is a tab.
