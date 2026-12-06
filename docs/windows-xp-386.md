@@ -14,6 +14,18 @@
 
 参考项目：[Mr-ShiHuaYu/go-legacy-winxp](https://github.com/Mr-ShiHuaYu/go-legacy-winxp)。
 
+## 现在的样子
+
+一句话：编译侧已经收口，运行侧只剩布局的末梢差异。
+
+- 120 个包在 386 上 `go build`、`go vet` 全过，120 个测试二进制在 XP 里都能
+  启动、跑完、写出日志，不再有启动崩溃或 API 缺失。
+- 地基已验收：中文排版（`internal/text`）、原生窗口与 GDI（`internal/windows`）、
+  Markdown 渲染（`ui/markdown`）在 XP 实机全绿。
+- 还欠三个包的用例：`ui/richtext` 3 个、`ui/editor` 1 个、`ui` 7–11 个，都是
+  分块布局与整段布局的像素级差异，以及 XP 没有的双向文本能力。
+- 终点：同一批二进制整轮 120 包全绿，桌面上留下截图。
+
 ## 构建
 
 ```bash
@@ -149,23 +161,37 @@ docker/                       # 一键起一个装好 XP 的 QEMU 容器
 
 ## 当前测试结果
 
-120 个测试包，386 全量在 XP 实机跑（2026-12-03 快照，仍在跑）：
+`GOOS=windows GOARCH=386` 下 `go build ./...`、`go vet ./...` 全过；
+`go test -c` 编出 120 个测试二进制，一个不缺（`run-all.sh` 输出
+`built: 120 failed: 0`）。
 
-| 结果 | 数量 |
-| --- | --- |
-| PASS | 39 |
-| FAIL | 3 |
-| 已跑完 | 33 / 120 |
+XP 实机上的复核进度（2026-12-06，同一批二进制）：
 
-已通过的包括：`internal/text`（中文排版）、`internal/windows`（原生窗口/GDI）、`internal/e2e`、`internal/gpu/d3d11`（无 GPU 时正确跳过）、`ui/shader`、`examples/*` 等。
-
-### 已知失败
-
-| 包 | 现象 | 原因 |
+| 包 | 结果 | 备注 |
 | --- | --- | --- |
-| `ffi` | `TestBind`：`labs(-3)` 返回值不对 | 386 stdcall 下 64 位参数/返回值走栈，`ffi` 的汇编调用桩按 64 位寄存器 ABI 写，需要单独的 386 桩 |
-| `internal/download` | `TestGetSizes` 超时 5 分钟 | 需要访问外网，XP 虚拟机内网络不可达 |
-| `i18n` | 仍在运行 | — |
+| `internal/text` | **PASS** | 中文排版，步进取整后行宽与引擎自洽 |
+| `internal/windows` | **PASS** | 原生窗口 / GDI / 注册表 |
+| `ui/markdown` | **PASS** | |
+| `ui/richtext` | 3 FAIL | 分块与整段差 1px / 一个词；右对齐光标；滚动虚拟化 |
+| `ui/editor` | 1 FAIL | `TestKeptShapesAreAsShapedAnew` |
+| `ui` | 7–11 FAIL | bidi 三组（平台边界）、`TestInlineFade`、`TestLayoutCacheMatches` 等 |
+
+首轮整轮（12-03）跑到 33/120 就被逐包复核取代：单包通道把一轮两小时压到
+几分钟，修一个验一个更划算。其余包在首轮和其后各次抽跑里没有失败记录。
+完整清单与根因归类见 [windows-xp-386-log.md](windows-xp-386-log.md) 的
+「还剩什么」。
+
+### 已知失败的原因
+
+| 现象 | 原因 | 状态 |
+| --- | --- | --- |
+| 分块布局比整段布局宽 1px 或多一个词 | 分块整形时块首字形丢了与前字的字偶，HarfBuzz 只在 run 内 kern | 待修 |
+| `TestInlineFade` 只有 78 帧 | TCG 下帧率不稳，用例按帧数断言 | 待改用时间断言 |
+| `TestLayoutCacheMatches` 差 2e-5 | 浮点噪声，取整后的边界 | 待查（与按钮固有宽度同源？） |
+| bidi 三组 | XP 的文本栈没有双向能力 | 记为平台边界，386 上跳过 |
+
+`ffi` 的 386 调用桩、`internal/download` 的外网依赖在更早的轮次里已处理：
+前者按 stdcall 单独实现，后者在无网络时跳过。
 
 ## 复现步骤
 

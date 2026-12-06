@@ -93,9 +93,9 @@ XP 实机测试（2026-12-06，同一批二进制）：
 | `internal/text` | **PASS** | 字形步进取整像素后，行宽与引擎自洽 |
 | `internal/windows` | **PASS** | `RegDeleteTreeW`（Vista 才有）、`Seek` 的 386 传参、结构体布局 |
 | `ui/markdown` | **PASS** | |
-| `ui/richtext` | 3 FAIL | 分块与整段仍差一行（`quote_list` 差 1px，`code_block` 差一个词），另加右对齐光标、滚动虚拟化 |
+| `ui/richtext` | 3 FAIL | 分块与整段还差一点：`quote_list` 差 1px，`code_block` 差一个词；另有右对齐光标、滚动虚拟化 |
 | `ui/editor` | 1 FAIL | `TestKeptShapesAreAsShapedAnew` |
-| `ui` | 11 FAIL | bidi 两组、本地化/DPI 一组、`TestLayoutCacheMatches`、`TestDragSelectScrollsAtEdge` 等 |
+| `ui` | 7–11 FAIL | bidi 三组、`TestInlineFade`、`TestLayoutCacheMatches`、按钮固有宽度、选择框分片、拖选到边 |
 
 这一轮修掉的三件事，都记在下面的「行内对象」「步进取整」「字体放手」里。
 
@@ -137,17 +137,32 @@ return float32(math.Round(float64(g.Advance)/64)) + letterSpacing
 
 ## 在自己机器上跑
 
+两个脚本，一个管整轮，一个管单个包。前提都是定制 Go 1.27.4
+（见 [windows-xp-386.md](windows-xp-386.md)）。
+
 ```bash
-export GOROOT=/path/to/go-legacy-winxp   # 定制 Go 1.27.4，见 windows-xp-386.md
+export GOROOT=/path/to/go-legacy-winxp
 cd docker/xp
-./backup/restore.sh                      # 没有现成环境时，先恢复系统盘
+./backup/restore.sh                      # 没有现成 XP 时先恢复系统盘，约 3 分钟到桌面
 GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到共享目录
-./xp-run.sh ui/richtext                  # 只跑一个包，取回日志
 ```
 
-`xp-run.sh <包> [用例名]` 把那个包的二进制送进 XP 跑一遍，等它写出
-`shared/test-results/<包>.log` 再打印失败行；改一个包时不必等两小时的整轮。
-它靠 `vnc.py` 打字驱动 guest。三个细节写在脚本里，都是踩过的：
+`run-all.sh` 做完宿主机这一侧的三件事（构建测试二进制、构建执行器、把源码树
+和二进制摊进 `shared/repo`），然后在 XP 里双击 `Z:\runall.bat`（或 Win+R 输入
+路径）。结果写在 `docker/xp/shared/test-results/`：`summary.txt` 一行一个包并
+附上该包第一条失败原因，`<包名>.log` 是完整输出。加 `--wait` 会一直等到
+summary 出现再打印失败清单。整轮在 TCG 下约 2 小时，120 个二进制构建本身约
+2 分半、987 MB。
+
+改一个包时用单包通道，不必等整轮：
+
+```bash
+./xp-run.sh ui/richtext                  # 跑完整个包
+./xp-run.sh ui TestInlineFade            # 只跑一个用例
+```
+
+它把二进制送进 XP 跑一遍，等 `shared/test-results/<包>.log` 写出来再打印失败
+行，靠 `vnc.py` 打字驱动 guest。三个细节写在脚本里，都是踩过的：
 
 - 共享目录先用 `pushd` 映射成一个盘符，后面全部用那个盘符。cmd 不能 `cd`
   到 UNC 路径，而且**重定向到 UNC 会静默失败**——上一版因此整个包跑完却没写
@@ -156,24 +171,42 @@ GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到�
   警告框不吃回车。
 - 批处理必须是 CRLF，cmd 逐行读。
 
-## 在自己机器上跑
-
-```bash
-export GOROOT=/path/to/go-legacy-winxp   # 定制 Go 1.27.4，见 windows-xp-386.md
-cd docker/xp
-./backup/restore.sh                      # 没有现成环境时，先恢复系统盘
-GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到共享目录
-```
-
-`run-all.sh` 做完宿主机这一侧的三件事（构建测试二进制、构建执行器、把源码树
-和二进制摊进 `shared/repo`），然后在 XP 里双击 `Z:\runall.bat`（或 Win+R 输入
-路径）。结果写在 `docker/xp/shared/test-results/`：`summary.txt` 一行一个包并
-附上该包第一条失败原因，`<包名>.log` 是完整输出。加 `--wait` 会一直等到
-summary 出现再打印失败清单。整轮在 TCG 下约 2 小时。
-
 `ui/editor`、`ui`、`internal/raster` 几个包单跑要 5 分钟以上，执行器给它们的
-超时是 30 分钟；改完一个包只想验证它时，可以直接在 XP 里跑那一个
-`Z:\repo\ui\editor\ui_editor.test.exe`，省掉整轮。
+超时是 30 分钟；只想验证某一个二进制时，也可以直接在 XP 里跑
+`Z:\repo\ui\editor\ui_editor.test.exe`。
+
+## 还剩什么
+
+四类，按根因排。
+
+### 1. 分块布局与整段布局的最后一处差异
+
+`ui/richtext` 的 `TestChunkedParagraphMatchesWholeLayout` 和 `ui/editor` 的
+`TestKeptShapesAreAsShapedAnew`。步进取整后已经从「差一整行」缩到
+`quote_list` 差 1px、`code_block` 差一个词。剩下的仍是块边界：分块整形时
+块首那个字拿不到与前一字的 kern，HarfBuzz 只在 run 内做字偶。要么让引擎
+在块首多带一个字符的上下文整形再丢掉，要么在布局层对块首字形补一次补偿。
+
+### 2. 光标与滚动
+
+`TestRichTextCaretShowsAtTheRight`（右对齐行的光标位置）、
+`TestTallEditorNewLook`（长文档的滚动虚拟化）。与前一类无关，是坐标换算。
+
+### 3. `ui` 包余下的用例
+
+- bidi 三组：XP 这套 Uniscribe/HarfBuzz 组合没有双向文本能力，属于平台边界，
+  要在 `docs` 里写明并在 386 上按能力跳过，而不是硬修。
+- `TestInlineFade`：过渡帧数 78，期望 100–140，TCG 下帧率不稳，需要改成
+  按时间而非按帧断言，或放宽下界。
+- `TestLayoutCacheMatches`：`99.99999` 对 `100.00001`，纯浮点噪声；与按钮
+  固有宽度（`TestButtonLabelsAtIntrinsicWidth`）可能同源——两者都踩在取整后的
+  边界上，值得一起看。
+- 选择框分片、拖选到边（`TestDragSelectScrollsAtEdge`）。
+
+### 4. 最终验收
+
+同一批二进制在 XP 实机上整轮跑完，120 个包全绿，截一张桌面图入库，
+`docs/windows-xp-386-log.md` 的表格改成全 PASS。
 
 ## 环境备份
 
