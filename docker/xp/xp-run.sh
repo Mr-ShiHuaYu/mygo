@@ -40,7 +40,8 @@ rm -f "$log" "$done_file"
   done
   echo "cd /d \"%HERE%repo\\${dir}\""
   if [ -n "$run" ]; then
-    echo "\"%HERE%repo\\${dir}\\${name}.test.exe\" -test.run ${run} -test.v > \"%HERE%test-results\\${name}.log\" 2>&1"
+    # Double quotes: cmd would read a | in the pattern as a pipe.
+    echo "\"%HERE%repo\\${dir}\\${name}.test.exe\" -test.run \"${run}\" -test.v > \"%HERE%test-results\\${name}.log\" 2>&1"
   else
     echo "\"%HERE%repo\\${dir}\\${name}.test.exe\" -test.v > \"%HERE%test-results\\${name}.log\" 2>&1"
   fi
