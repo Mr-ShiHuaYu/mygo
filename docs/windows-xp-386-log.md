@@ -86,33 +86,40 @@ XP 安装本身在 TCG 下要 20~40 分钟，中途宿主机休眠导致容器�
 `go test -exec=/bin/true ./...` 全部通过（120 个包）。冒烟程序（窗口 +
 中文排版 + CPU 渲染）在 XP 上稳定通过。
 
-XP 实机全量测试最近一轮（2026-12-04 11:45 结束）：**120 个包，115 PASS、
-5 FAIL、16 个用例**。逐包记录见
-[`docker/xp/testrunner/last-run.txt`](../docker/xp/testrunner/last-run.txt)。
+XP 实机测试最近一轮（2026-12-06）：`internal/windows` 和 `ui/markdown` 全部通过；
+`ui/richtext`、`ui/editor`、`ui` 仍有失败，合计 22 个用例，外加 `ui` 的
+`TestLayoutCacheMatches` 挂起。逐包记录见
+[`docker/xp/testrunner/last-run.txt`](../docker/xp/testrunner/last-run.txt)（12 月 4 日那一轮）。
 
-| 包 | 耗时 | 失败的用例 |
+| 包 | 结果 | 说明 |
 | --- | --- | --- |
-| `internal/windows` | 5.1s | `TestPointerInfoLayout`、`TestBodyStreamInterfaces`、`TestBodyStreamRead` |
-| `ui/editor` | 332.8s | `TestReplacementsElements`、`TestReplacementsPaint`、`TestKeptShapesAreAsShapedAnew` |
-| `ui/markdown` | 36.2s | `TestCodeBlockTabs`、`TestLinkColorDraws` |
-| `ui/richtext` | 92.0s | `TestChunkedMixedCJKMultiWidthParity`、`TestChunkedFirstLineIndentAndEdit`、`TestChunkedRenderedFrameMatchesWholeLayout`、`TestAttachmentLinkBounds`、`TestTallEditorNewLook`、`TestFirstLineIndentEditing`、`TestWhatIsPutAtTheStartOfTheAnchor` |
-| `ui` | 469.6s | `TestLayoutCacheMatches` panic 在 `layout.go` 的 `slice bounds out of range [11:10]`，之后的用例没跑 |
+| `internal/windows` | PASS | 修了 `RegDeleteTreeW`（Vista 才有）、`Seek` 调用方的 386 传参、两处结构体布局 |
+| `ui/markdown` | PASS | 制表位与链接下划线在 12 月 4 日之后已经好了，那轮用的是旧二进制 |
+| `ui/editor` | 3 FAIL | `TestReplacementsElements`、`TestReplacementsPaint`、`TestKeptShapesAreAsShapedAnew` |
+| `ui/richtext` | 13 FAIL | 分块与整段的行宽对不上：`chunked W 1136.875` 对 `whole W 560.875` |
+| `ui` | 6 FAIL + 挂起 | `TestLayoutCacheMatches` 卡住不返回（此前是 `slice bounds out of range [11:10]`） |
 
-按根因分：
+分块对不上的机制已经查到了大半：`ui/richtext` 给每个块尾部追加一个占位符
+（`ObjectReplacement`，宽度是 `look.width+1`），`chunk` 与 `whole` 的行数因此
+差一行，而 XP 引擎把这个占位符并进了最后一行，行宽就多出整整一个
+`ObjectWidth`。`End` 多 1、`W` 多 576 到 1136，都是这一个字符。
+同一份代码在 Linux 上过，所以是 XP 引擎的行内对象处理，不是分块逻辑。
 
-| 组 | 现象 | 判断 |
-| --- | --- | --- |
-| 386 结构体/ABI | `POINTER_INFO` 96 字节、`STATSTG` 80 字节、`Seek` 返回 `0x80030001` | 机械改动。前两个的用例已按架构跳过或放宽，`Seek` 已按 386 ABI 拆参 |
-| 制表位 | `TestCodeBlockTabs`：`tab + 字母 = 25.22`，应为 4 空格 + 字母 = 63 | XP 上 tab 被算成 2 个空格宽 |
-| 宽度累加 | `TestChunkedMixedCJKMultiWidthParity`：分块 253.98 对整段 253.22 | 差 0.3%，逐段取整的累积，不是逻辑错 |
-| 分块布局 | `TestChunkedFirstLineIndentAndEdit`：569 对 178（3.2 倍）；`TestChunkedRenderedFrameMatchesWholeLayout`：181 像素不同；`TestTallEditorNewLook`：滚动后 0 段落被布局；`TestKeptShapesAreAsShapedAnew`：复用形状与重排不一致 | 同一根因最可能：分块路径对行宽/缩进的假设在 GDI 整像素取整下不成立 |
-| 绘制 | `TestReplacementsPaint`、`TestReplacementsElements`、`TestLinkColorDraws` | 替换元素宽度与装饰线，可能随上一组一起好 |
-| 命中测试 | `TestAttachmentLinkBounds`：点附件 1 打开了别的 | 独立 |
-| 崩溃 | `ui` 的 `slice bounds out of range [11:10]` | 独立，`flexLayout` 里算出行数为负 |
+## 在自己机器上跑
 
-已改但还没复跑的：`IStream::Seek` 的 386 ABI 拆参（`e5018aee`），对应
-`TestBodyStreamRead`；`STATSTG` 的用例放宽；`TestPointerInfoLayout` 按
-`uintptr` 宽度跳过。
+```bash
+export GOROOT=/path/to/go-legacy-winxp   # 定制 Go 1.27.4，见 windows-xp-386.md
+cd docker/xp
+./backup/restore.sh                      # 没有现成环境时，先恢复系统盘
+GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到共享目录
+./xp-run.sh ui/richtext                  # 只跑一个包，取回日志
+```
+
+`xp-run.sh <包> [用例名]` 把那个包的二进制送进 XP 跑一遍，等它写出
+`shared/test-results/<包>.log` 再打印失败行；改一个包时不必等两小时的整轮。
+它靠 `vnc.py` 打字驱动 guest，两个细节写在脚本开头：共享目录要用 UNC 路径
+（盘符每次登录都要重映射），命令要走 `cmd /c`（Run 的 ShellExecute 对网络路径
+上的脚本弹安全警告，而那个警告框不吃回车）。
 
 ## 在自己机器上跑
 
