@@ -112,6 +112,7 @@ func TestNSISCloseApp(t *testing.T) {
 // shortcut but not the desktop one the finish page offers, and the
 // uninstall removes both.
 func TestWindowsInstaller(t *testing.T) {
+	skipWithoutMakensis(t)
 	dir, work, artifacts := buildTestInstaller(t, map[string]string{
 		"main.go":              "package main\n\nfunc main() {}\n",
 		"mygo.json":            `{"name": "Setup Test", "identifier": "com.example.setuptest", "version": "2.0.0", "urlSchemes": ["setuptest"], "fileAssociations": [{"ext": ["setuptest"], "name": "Setup Test File"}], "windows": {"signCommand": "echo %1>>signed.txt"}, "i18n": {}}`,
@@ -202,6 +203,7 @@ func TestWindowsInstaller(t *testing.T) {
 // never runs NSIS, makes no installer nor install.ps1, and has the update
 // files to upload. Without the flag, the same build runs it.
 func TestSkipInstaller(t *testing.T) {
+	skipWithoutMakensis(t)
 	if testing.Short() {
 		t.Skip("compiles programs")
 	}
@@ -306,6 +308,7 @@ func shellFolder(t *testing.T, folder string) string {
 // name; Settings > Apps lists the app by it, and the uninstall removes the
 // shortcuts.
 func TestWindowsInstallerDisplayName(t *testing.T) {
+	skipWithoutMakensis(t)
 	_, _, artifacts := buildTestInstaller(t, map[string]string{
 		"main.go":   "package main\n\nfunc main() {}\n",
 		"mygo.json": `{"name": "Display Test", "identifier": "com.example.displaytest", "version": "1.0.0", "windows": {"displayName": "显示测试: Beta"}}`,
@@ -370,6 +373,7 @@ func TestWindowsInstallerDisplayName(t *testing.T) {
 // into a folder of its own there, where a later install finds it, and the
 // uninstall removes that folder alone.
 func TestWindowsInstallerSharedFolder(t *testing.T) {
+	skipWithoutMakensis(t)
 	_, _, artifacts := buildTestInstaller(t, map[string]string{
 		"main.go":   "package main\n\nfunc main() {}\n",
 		"mygo.json": `{"name": "Shared Test", "identifier": "com.example.sharedtest", "version": "1.0.0"}`,
@@ -766,6 +770,7 @@ func TestNSISLoginEntry(t *testing.T) {
 // checks that makensis warns of nothing: it reports a LangString missing in
 // a language only as a warning, which does not fail the build.
 func TestWindowsInstallerLanguages(t *testing.T) {
+	skipWithoutMakensis(t)
 	if testing.Short() {
 		t.Skip("compiles an installer")
 	}
@@ -795,6 +800,7 @@ func TestWindowsInstallerLanguages(t *testing.T) {
 // path with a non-ASCII character, e.g. 望言字幕导出 or a folder named 中文,
 // then makes makensis report "no files found" and the build fails.
 func TestWindowsInstallerEncoding(t *testing.T) {
+	skipWithoutMakensis(t)
 	dir := testModule(t, map[string]string{
 		"main.go":   "package main\n\nfunc main() {}\n",
 		"mygo.json": `{"name": "望言字幕导出", "identifier": "com.example.encoding", "version": "1.0.0"}`,

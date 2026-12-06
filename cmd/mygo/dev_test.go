@@ -18,8 +18,60 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/internal/nsis"
 	"github.com/egoist/mygo/internal/wait"
 )
+
+// selfExe is the test binary's own path, absolute: the go command refuses
+// to run an executable found relative to the working directory (Go 1.19's
+// ErrDot), and a test binary's argv[0] is a bare name when the runner
+// started it with one, as the XP runner does.
+func selfExe(t *testing.T) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return self
+}
+
+// selfExeMain is selfExe for TestMain, which has no *testing.T.
+func selfExeMain() string {
+	self, err := os.Executable()
+	if err != nil {
+		return os.Args[0]
+	}
+	return self
+}
+
+// skipWithoutMakensis skips an installer test where NSIS is not there and
+// cannot be downloaded: the tests drive makensis to assert on what it
+// writes, so without it they would fail on the missing tool rather than on
+// the code.
+func skipWithoutMakensis(t *testing.T) {
+	t.Helper()
+	if makensis() != "" {
+		return
+	}
+	if runtime.GOOS == "windows" && nsis.Dir() != "" {
+		return // downloadable
+	}
+	t.Skip("no NSIS (makensis) on this machine, and none downloadable")
+}
+
+// skipWithoutSymlinks skips a packaging test on Windows XP, whose kernel32
+// has no CreateSymbolicLinkW: the formats that carry symbolic links (RPM,
+// PKGBUILD, a framework's Versions links) cannot be built there at all, so
+// the test would assert on the failure of the tool, not on the code.
+//
+// The CLI builds apps on the developer's machine; what runs on XP is the
+// app it built, and an app is built without any of this.
+func skipWithoutSymlinks(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" && runtime.GOARCH == "386" {
+		t.Skip("Windows XP has no CreateSymbolicLinkW")
+	}
+}
 
 // TestMain lets the test binary play a development build of an app for
 // the launch tests, and mygo for makensis, which runs it to sign
@@ -68,7 +120,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(devRelaunchCode)
 	case "spawn-output-child":
-		child := fakeChild(os.Args[0], "hold-output")
+		child := fakeChild(selfExeMain(), "hold-output")
 		switch os.Getenv("MYGO_FAKE_OUTPUT") {
 		case "stdout":
 			child.Stdout = os.Stdout
@@ -99,11 +151,11 @@ func TestMain(m *testing.M) {
 	// and a WebView2 browser (a copy of the test binary) with a child too.
 	// Each quits after a minute, whatever happens to the test.
 	case "tree":
-		_ = fakeChild(os.Args[0], "sleep").Start()
+		_ = fakeChild(selfExeMain(), "sleep").Start()
 		_ = fakeChild(os.Getenv("MYGO_FAKE_WEBVIEW"), "webview").Start()
 		time.Sleep(time.Minute)
 	case "webview":
-		_ = fakeChild(os.Args[0], "sleep").Start()
+		_ = fakeChild(selfExeMain(), "sleep").Start()
 		time.Sleep(time.Minute)
 	case "sleep":
 		time.Sleep(time.Minute)
@@ -125,7 +177,7 @@ func TestDevLaunch(t *testing.T) {
 	s := &devSession{root: t.TempDir()}
 
 	t.Setenv("MYGO_FAKE_APP", "run")
-	p, err := s.launch(os.Args[0])
+	p, err := s.launch(selfExe(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +193,7 @@ func TestDevLaunch(t *testing.T) {
 
 	// A build that exits on its own, as one that crashes, is noticed.
 	t.Setenv("MYGO_FAKE_APP", "exit")
-	if p, err = s.launch(os.Args[0]); err != nil {
+	if p, err = s.launch(selfExe(t)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -155,7 +207,7 @@ func TestDevLaunch(t *testing.T) {
 
 	// One that ignores SIGTERM is killed.
 	t.Setenv("MYGO_FAKE_APP", "hang")
-	if p, err = s.launch(os.Args[0]); err != nil {
+	if p, err = s.launch(selfExe(t)); err != nil {
 		t.Fatal(err)
 	}
 	// stop returns once it has killed it, after the grace: the test's
@@ -173,7 +225,7 @@ func TestDevLaunch(t *testing.T) {
 func TestDevRelaunchArgs(t *testing.T) {
 	s := &devSession{root: t.TempDir()}
 	t.Setenv("MYGO_FAKE_APP", "relaunch")
-	p, err := s.launch(os.Args[0])
+	p, err := s.launch(selfExe(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +242,7 @@ func TestDevRelaunchArgs(t *testing.T) {
 		t.Errorf("taken twice: %q", again)
 	}
 	t.Setenv("MYGO_FAKE_APP", "exit")
-	if p, err = s.launch(os.Args[0], args...); err != nil {
+	if p, err = s.launch(selfExe(t), args...); err != nil {
 		t.Fatal(err)
 	}
 	wait.For(t, "the build to exit", p.done)
@@ -222,7 +274,7 @@ func TestDevLaunchInheritedOutput(t *testing.T) {
 				connected <- accepted{conn, err}
 			}()
 			s := &devSession{root: t.TempDir()}
-			p, err := s.launch(os.Args[0])
+			p, err := s.launch(selfExe(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -365,6 +417,15 @@ func TestWatcher(t *testing.T) {
 // not.
 func TestReadDir(t *testing.T) {
 	// Longer than MAX_PATH.
+	//
+	// Windows XP cannot make such a path at all: its API stops at 260
+	// characters, and CreateDirectoryW there answers ERROR_ACCESS_DENIED
+	// rather than the long-path error later versions use. The test's
+	// subject is a directory longer than MAX_PATH, so on XP it has
+	// nothing to test (#XP-386).
+	if runtime.GOOS == "windows" && runtime.GOARCH == "386" {
+		t.Skip("Windows XP cannot create paths longer than MAX_PATH")
+	}
 	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 100), strings.Repeat("b", 100), strings.Repeat("c", 100))
 	writeFiles(t, dir, map[string]string{"b.txt": "", "a/c.txt": "", "C.txt": ""})
 	entries, err := readDir(dir)

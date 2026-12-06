@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/egoist/mygo/internal/scene"
 	"github.com/egoist/mygo/internal/vec"
@@ -25,6 +26,7 @@ import (
 	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
+	"golang.org/x/text/unicode/bidi"
 )
 
 // xpface is a loaded face, its units-per-em, its vertical metrics as
@@ -157,27 +159,72 @@ func (xf *xpface) measure() {
 	}
 }
 
+// systemFont is one of the system's font files, decoded once for the
+// whole process. Its Font is read-only and safe for concurrent use, while
+// the Face over it is not: a Face caches extents, a rune-to-glyph map and a
+// ppem, so each engine wraps the shared Font in its own Face.
+type systemFont struct {
+	family string
+	fonts  []*font.Font
+}
+
+// xpSystemFonts holds the system's fonts as decoded, once. Decoding them
+// costs about 120 MB of heap (simsun.ttc and simhei.ttf are 20 MB of file;
+// their tables are far larger in memory), and an engine is made for every
+// text.System New makes, of which a test suite makes hundreds: decoding
+// per engine exhausted a 32-bit address space (#XP-386). The Fonts are
+// read-only once decoded, so every engine shares them.
+var xpSystemFonts = struct {
+	once sync.Once
+	list []systemFont
+}{}
+
+// loadSystemFonts decodes the system's font files once per process, and
+// gives the engine its own Faces over them.
+func loadSystemFonts(dir string) []systemFont {
+	xpSystemFonts.once.Do(func() {
+		for _, n := range xpFontNames {
+			data, err := os.ReadFile(filepath.Join(dir, n.file))
+			if err != nil {
+				continue
+			}
+			r := bytes.NewReader(data)
+			if strings.HasSuffix(strings.ToLower(n.file), ".ttc") {
+				faces, err := font.ParseTTC(r)
+				if err != nil {
+					continue
+				}
+				sf := systemFont{family: n.family}
+				for _, f := range faces {
+					sf.fonts = append(sf.fonts, f.Font)
+				}
+				if len(sf.fonts) > 0 {
+					xpSystemFonts.list = append(xpSystemFonts.list, sf)
+				}
+			} else {
+				face, err := font.ParseTTF(r)
+				if err != nil {
+					continue
+				}
+				xpSystemFonts.list = append(xpSystemFonts.list,
+					systemFont{family: n.family, fonts: []*font.Font{face.Font}})
+			}
+		}
+	})
+	return xpSystemFonts.list
+}
+
 func (e *xpEngine) loadSystemFonts() {
 	dir := filepath.Join(e.systemDir, "Fonts")
-	for _, n := range xpFontNames {
-		data, err := os.ReadFile(filepath.Join(dir, n.file))
-		if err != nil {
-			continue
+	for _, sf := range loadSystemFonts(dir) {
+		// A Face per engine over the shared Font: the Font is the decoded
+		// file a second engine must not pay for again, the Face is the
+		// small, mutable view of it that must not be shared.
+		faces := make([]*font.Face, len(sf.fonts))
+		for i, f := range sf.fonts {
+			faces[i] = font.NewFace(f)
 		}
-		r := bytes.NewReader(data)
-		if strings.HasSuffix(strings.ToLower(n.file), ".ttc") {
-			faces, err := font.ParseTTC(r)
-			if err != nil {
-				continue
-			}
-			e.addSystemFaces(n.family, faces...)
-		} else {
-			face, err := font.ParseTTF(r)
-			if err != nil {
-				continue
-			}
-			e.addSystemFaces(n.family, face)
-		}
+		e.addSystemFaces(sf.family, faces...)
 	}
 }
 
@@ -358,15 +405,83 @@ func nextObject(spans []Span, i int) int {
 	return -1
 }
 
+// bidiRun is a stretch of one paragraph at one direction, as the Unicode
+// bidirectional algorithm splits it. The XP engine has no DirectWrite to
+// do this for it: it shapes each run at its own direction, and lays a
+// right-to-left run's glyphs down in reverse.
+type bidiRun struct {
+	from, to int // runes of the paragraph
+	rtl      bool
+}
+
+// bidiRuns splits text with the Unicode bidirectional algorithm. It
+// returns nil when the text is one left-to-right run, which needs no
+// splitting: the common case costs no allocation beyond the parse.
+func bidiRuns(text []rune) []bidiRun {
+	if !hasRTLRunes(text) {
+		return nil
+	}
+	var p bidi.Paragraph
+	if _, err := p.SetString(string(text)); err != nil {
+		return nil
+	}
+	ord, err := p.Order()
+	if err != nil {
+		return nil
+	}
+	n := ord.NumRuns()
+	if n <= 1 {
+		return nil
+	}
+	runs := make([]bidiRun, 0, n)
+	for i := 0; i < n; i++ {
+		r := ord.Run(i)
+		start, end := r.Pos()
+		// Pos reports the run's runes as a half-open range over the
+		// paragraph: end is the last rune's index, not one past it.
+		end++
+		if start < 0 || end > len(text) || start >= end {
+			continue
+		}
+		runs = append(runs, bidiRun{from: start, to: end, rtl: r.Direction() == bidi.RightToLeft})
+	}
+	if len(runs) <= 1 {
+		return nil
+	}
+	return runs
+}
+
+// hasRTLRunes reports whether text holds a rune of a right-to-left script,
+// the only thing that can make the bidirectional algorithm split it. Text
+// without one is one left-to-right run, which the caller shapes whole.
+func hasRTLRunes(text []rune) bool {
+	for _, r := range text {
+		if unicode.In(r, unicode.Hebrew, unicode.Arabic, unicode.Syriac,
+			unicode.Thaana, unicode.Nko, unicode.Samaritan, unicode.Mandaic, unicode.Adlam) {
+			return true
+		}
+	}
+	return false
+}
+
+// rtlAt reports whether the run containing rune i of runs is right to
+// left, for a paragraph split at d: splitAt gives a run per piece, and a
+// piece's runes are its own.
+func rtlAt(runs []bidiRun, from, i int) bool {
+	at := from + i
+	for _, r := range runs {
+		if at >= r.from && at < r.to {
+			return r.rtl
+		}
+	}
+	return false
+}
+
 // shape shapes one paragraph: HarfBuzz for the glyphs of each run of one
 // style, then the line breaks of wrap_386.go to fit the width.
 func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
 	if len(text) == 0 {
 		return nil
-	}
-	dir := di.DirectionLTR
-	if rtl {
-		dir = di.DirectionRTL
 	}
 	// The layout works out how far a tab reaches (Style.TabSize spaces of
 	// the font); the glyph's advance follows from where the line has got
@@ -376,6 +491,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 	// again (an ellipsis, a narrower line), so reusing a scratch buffer
 	// would overwrite lines it still draws.
 	var glyphs []Glyph
+	bidiSplit := bidiRuns(text)
 	for _, p := range piecesOf(text, style, spans) {
 		xf := e.fontFor(p.style)
 		if xf == nil {
@@ -389,6 +505,26 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 		xf.face.SetPpem(ppem, ppem)
 		f := e.fontOf(xf, size)
 		for at := p.from; at < p.to; {
+			// The direction of this stretch: the paragraph's, unless the
+			// bidirectional algorithm found a run of the other one here.
+			// Each run shapes at its own direction, and its glyphs are
+			// laid down in reverse, which is what makes Hebrew and
+			// Arabic read right to left through the Latin around them.
+			runRTL := rtl
+			segEnd := p.to
+			if bidiSplit != nil {
+				runRTL = rtlAt(bidiSplit, 0, at)
+				for _, r := range bidiSplit {
+					if at >= r.from && at < r.to {
+						segEnd = min(r.to, p.to)
+						break
+					}
+				}
+			}
+			runDir := di.DirectionLTR
+			if runRTL {
+				runDir = di.DirectionRTL
+			}
 			// An inline object is not a glyph of the font: its span says
 			// how wide its box is, and the line makes room for that, not
 			// for whatever the font draws in place of the rune. Shaping
@@ -402,13 +538,13 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 					Size:    size,
 					Advance: box,
 					Cluster: at,
-					RTL:     rtl,
+					RTL:     runRTL,
 					Object:  true,
 				})
 				at = min(max(end, at+1), p.to)
 				continue
 			}
-			end := p.to
+			end := segEnd
 			if next := nextObject(spans, at); next >= 0 && next < end {
 				end = next
 			}
@@ -418,7 +554,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 				Text:         text,
 				RunStart:     at,
 				RunEnd:       end,
-				Direction:    dir,
+				Direction:    runDir,
 				Face:         xf.face,
 				Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
 				Language:     language.NewLanguage(p.style.Lang),
@@ -437,7 +573,7 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 					// cluster covers, and leaves an ellipsis's glyph at
 					// zero.
 					Runes: 0,
-					RTL:   rtl,
+					RTL:   runRTL,
 				})
 			}
 			at = end

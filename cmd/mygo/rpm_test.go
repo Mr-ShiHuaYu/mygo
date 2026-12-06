@@ -238,6 +238,7 @@ func TestRPMLegacyDepends(t *testing.T) {
 // TestRPM packages the same app as the Debian package, checking metadata,
 // file modes, link targets and content digests with the system's RPM reader.
 func TestRPM(t *testing.T) {
+	skipWithoutSymlinks(t)
 	root := t.TempDir()
 	f, err := os.Create(filepath.Join(root, "icon.png"))
 	if err != nil {

@@ -109,6 +109,10 @@ func Generate(m Model) ([]byte, error) {
 	type methodSrc struct {
 		file string
 		line int
+		// pkg is the method's package path, from the name the runtime
+		// gives it: the service type's own PkgPath is empty when it is a
+		// pointer, and a method's declaration lives with the method.
+		pkg string
 	}
 	locs := map[*Method]methodSrc{}
 	for si := range m.Services {
@@ -122,7 +126,7 @@ func Generate(m Model) ([]byte, error) {
 				g.taken["Source"] = reflect.TypeFor[runtimeSentinel]()
 			}
 			file, line := g.src.learnPC(meth.PC)
-			locs[meth] = methodSrc{file, line}
+			locs[meth] = methodSrc{file: file, line: line, pkg: g.src.pkgOfPC(meth.PC)}
 		}
 	}
 	for _, e := range m.Events {
@@ -149,7 +153,7 @@ func Generate(m Model) ([]byte, error) {
 			}
 			methodNames[name] = meth.Name
 			loc := locs[meth]
-			fd := g.src.funcDecl(loc.file, loc.line, meth.Name)
+			fd := g.src.funcDecl(loc.pkg, loc.file, loc.line, meth.Name)
 			var names []string
 			doc := ""
 			if fd != nil {

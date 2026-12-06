@@ -33,11 +33,46 @@ var testerTexts struct {
 // GOMAXPROCS (-parallel). Those over it, which a burst of parallel Testers
 // leaves, close as the next Tester starts. testerTexts.mu guards it, which
 // tests set.
-var maxIdleTesterTexts = func() int { return runtime.GOMAXPROCS(0) }
+//
+// Its default is capped by what the address space can hold
+// (testerTextsBudget): on 32 bits a pool sized only by GOMAXPROCS can
+// outgrow the heap, as it did on Windows XP, where a text system's engine
+// measures 120 MB. A test that sets it outright is not capped: it raises
+// the number to observe reuse, not to exhaust the heap.
+var maxIdleTesterTexts = func() int {
+	return min(runtime.GOMAXPROCS(0), testerTextsKept())
+}
 
 // testerTextsRoom is how many text systems of ended Testers wait for the
 // next Tester at most; those over it go, and close once unreachable.
 const testerTextsRoom = 256
+
+// testerTextsBudget is how much a 32-bit process may keep idle: its whole
+// address space is 2 GB, shared with what the tests allocate.
+//
+// A text system's engine is not cheap everywhere. On Windows XP the
+// engine decodes every system font with go-text, which measures at about
+// 120 MB a system (simsun.ttc and simhei.ttf alone are 20 MB of file that
+// become in-memory tables). A pool of 256 of those cannot fit in 2 GB,
+// and the suites died of "out of memory" in the middle of a run (#XP-386)
+// while each system on its own was fine: TestAccessHiddenInert passed
+// alone and exhausted the heap as the 36th test of its package. The
+// engine was released correctly all along (CloseEngine brings the heap
+// back), the pool simply kept too many.
+//
+// 512 MB leaves room for the test binaries' own allocations and for the
+// systems the running Testers hold.
+const testerTextsBudget = 512 << 20
+
+// testerTextsCost is what one idle text system may cost. 120 MB measured
+// on XP; other platforms' engines are far smaller, so this bounds them
+// loosely and prices XP's honestly.
+const testerTextsCost = 128 << 20
+
+// testerTextsKept is how many idle text systems fit in testerTextsBudget.
+func testerTextsKept() int {
+	return testerTextsBudget / testerTextsCost
+}
 
 // takeTesterText returns a text system for a new Tester: an idle one, or a
 // new one if all are taken. It closes the idle ones over

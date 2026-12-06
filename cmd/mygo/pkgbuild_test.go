@@ -138,6 +138,7 @@ func TestArchLicenseAndURL(t *testing.T) {
 // its fields and checksums, then runs its package() as makepkg would and
 // compares what it installs with the Debian package.
 func TestPKGBUILD(t *testing.T) {
+	skipWithoutSymlinks(t)
 	root := t.TempDir()
 	img := image.NewNRGBA(image.Rect(0, 0, 300, 300))
 	for i := range img.Pix {

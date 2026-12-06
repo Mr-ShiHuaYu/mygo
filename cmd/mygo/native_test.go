@@ -63,6 +63,7 @@ func TestMergeModulePlists(t *testing.T) {
 }
 
 func TestPublishedSwiftLibrary(t *testing.T) {
+	skipWithoutSymlinks(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", "")
 	dir := t.TempDir()
@@ -340,6 +341,7 @@ func TestNativePackageDependencies(t *testing.T) {
 }
 
 func TestUntarStaysInside(t *testing.T) {
+	skipWithoutSymlinks(t)
 	outside := t.TempDir()
 	for name, entries := range map[string][]tar.Header{
 		"absolute link": {
