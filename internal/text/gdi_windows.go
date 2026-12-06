@@ -267,6 +267,46 @@ func (e *xpEngine) fontOf(xf *xpface, size float32) *Font {
 	return f
 }
 
+// fontCount is how many Fonts the engine holds: one for each size of each
+// face it laid out. A frame that animates a size makes one a frame, and
+// the System lets them all go once they pass its budget.
+func (e *xpEngine) fontCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, fams := range []map[string]*xpfamily{e.families, e.appFonts, e.system} {
+		for _, fam := range fams {
+			for _, xf := range fam.faces {
+				xf.mu.Lock()
+				n += len(xf.cache)
+				xf.mu.Unlock()
+			}
+		}
+	}
+	return n
+}
+
+// forgetFonts lets go of the Fonts made so far. The faces stay: they are
+// the system's own font files, read once, and the caches fill again as
+// text is laid out.
+func (e *xpEngine) forgetFonts() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, fams := range []map[string]*xpfamily{e.families, e.appFonts, e.system} {
+		for _, fam := range fams {
+			for _, xf := range fam.faces {
+				xf.mu.Lock()
+				clear(xf.cache)
+				xf.mu.Unlock()
+			}
+		}
+	}
+}
+
+// releaseFonts has nothing to release: a Font's face is a Go object over
+// bytes the system owns.
+func (e *xpEngine) releaseFonts() {}
+
 // piece is a run of the paragraph's runes shaped at once: one style's.
 type piece struct {
 	from, to int
