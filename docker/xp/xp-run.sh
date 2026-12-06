@@ -30,6 +30,10 @@ rm -f "$log" "$done_file"
   echo 'set HERE=%~dp0'
   echo 'if exist "%HERE%zoneinfo.zip" set ZONEINFO=%HERE%zoneinfo.zip'
   echo 'if not exist "%HERE%test-results" mkdir "%HERE%test-results"'
+  # Pass the engine's own debug switches through when the caller sets them.
+  for v in XP_DEBUG_LINES; do
+    if [ -n "${!v:-}" ]; then echo "set $v=${!v}"; fi
+  done
   echo "cd /d \"%HERE%repo\\${dir}\""
   if [ -n "$run" ]; then
     echo "\"%HERE%repo\\${dir}\\${name}.test.exe\" -test.run ${run} -test.v > \"%HERE%test-results\\${name}.log\" 2>&1"

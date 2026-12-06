@@ -298,6 +298,26 @@ func piecesOf(text []rune, style Style, spans []Span) []piece {
 	return out
 }
 
+// objectAt reports whether rune i is an inline object, with the width of
+// its box and the rune just past it when it is.
+func objectAt(spans []Span, i int) (box float32, end int, ok bool) {
+	if k := spanIndex(spans, i); k < len(spans) && spans[k].ObjectWidth > 0 {
+		return spans[k].ObjectWidth, spans[k].End, true
+	}
+	return 0, 0, false
+}
+
+// nextObject returns where the first inline object after rune i starts, or
+// -1 when the rest of the paragraph is text.
+func nextObject(spans []Span, i int) int {
+	for k := spanIndex(spans, i); k < len(spans); k++ {
+		if spans[k].ObjectWidth > 0 && spanStart(spans, k) >= i {
+			return spanStart(spans, k)
+		}
+	}
+	return -1
+}
+
 // shape shapes one paragraph: HarfBuzz for the glyphs of each run of one
 // style, then the line breaks of wrap_386.go to fit the width.
 func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
@@ -327,33 +347,60 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 			ppem = 1
 		}
 		xf.face.SetPpem(ppem, ppem)
-		// HarfBuzz takes the size in pixels (1/64 px fixed point); its
-		// output advances are already in pixels.
-		out := e.shaper.Shape(shaping.Input{
-			Text:         text,
-			RunStart:     p.from,
-			RunEnd:       p.to,
-			Direction:    dir,
-			Face:         xf.face,
-			Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
-			Language:     language.NewLanguage(p.style.Lang),
-			FontFeatures: xpFeatures(p.style.Features),
-		})
 		f := e.fontOf(xf, size)
-		for _, g := range out.Glyphs {
-			glyphs = append(glyphs, Glyph{
-				Font:    f,
-				ID:      uint32(g.GlyphID),
-				Size:    size,
-				X:       0,
-				Y:       0,
-				Advance: xpAdvance(text, g, p.style.LetterSpacing),
-				Cluster: g.ClusterIndex,
-				// Runes is the layout's: it counts the runes a cluster
-				// covers, and leaves an ellipsis's glyph at zero.
-				Runes: 0,
-				RTL:   rtl,
+		for at := p.from; at < p.to; {
+			// An inline object is not a glyph of the font: its span says
+			// how wide its box is, and the line makes room for that, not
+			// for whatever the font draws in place of the rune. Shaping
+			// the placeholder rune would measure its .notdef box and the
+			// line would break in the wrong place, so the object gets a
+			// glyph of its own and the text around it is shaped without
+			// it.
+			if box, end, ok := objectAt(spans, at); ok {
+				glyphs = append(glyphs, Glyph{
+					Font:    f,
+					Size:    size,
+					Advance: box,
+					Cluster: at,
+					RTL:     rtl,
+					Object:  true,
+				})
+				at = min(max(end, at+1), p.to)
+				continue
+			}
+			end := p.to
+			if next := nextObject(spans, at); next >= 0 && next < end {
+				end = next
+			}
+			// HarfBuzz takes the size in pixels (1/64 px fixed point);
+			// its output advances are already in pixels.
+			out := e.shaper.Shape(shaping.Input{
+				Text:         text,
+				RunStart:     at,
+				RunEnd:       end,
+				Direction:    dir,
+				Face:         xf.face,
+				Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
+				Language:     language.NewLanguage(p.style.Lang),
+				FontFeatures: xpFeatures(p.style.Features),
 			})
+			for _, g := range out.Glyphs {
+				glyphs = append(glyphs, Glyph{
+					Font:    f,
+					ID:      uint32(g.GlyphID),
+					Size:    size,
+					X:       0,
+					Y:       0,
+					Advance: xpAdvance(text, g, p.style.LetterSpacing),
+					Cluster: g.ClusterIndex,
+					// Runes is the layout's: it counts the runes a
+					// cluster covers, and leaves an ellipsis's glyph at
+					// zero.
+					Runes: 0,
+					RTL:   rtl,
+				})
+			}
+			at = end
 		}
 	}
 	if len(glyphs) == 0 {
