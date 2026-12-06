@@ -255,6 +255,37 @@ func (e *xpEngine) fontFor(style Style) *xpface {
 	return nil
 }
 
+// runRange is the runes the glyphs [start, end) of a shaped line hold: the
+// least and the greatest rune their clusters name, as a half-open range.
+//
+// A left-to-right run's clusters ascend and a right-to-left run's descend,
+// so which end of the run holds its first rune differs with the direction;
+// the least and greatest cluster are its first and last rune either way.
+// Reading the pair as left to right is what gave a right-to-left line the
+// last rune alone — שלום came out as the range 3..4 — and every caret in
+// such a line stood at that one place (#XP-386).
+//
+// A run ends one past its last rune, at the next cluster, which is the
+// last glyph's own where the run ends the line.
+func runRange(glyphs []Glyph, start, end int) (from, to int) {
+	lo, hi := -1, -1
+	for _, g := range glyphs[start:end] {
+		if g.Cluster < 0 {
+			continue // the ellipsis, which stands for no rune of its own
+		}
+		if lo < 0 || g.Cluster < lo {
+			lo = g.Cluster
+		}
+		if g.Cluster > hi {
+			hi = g.Cluster
+		}
+	}
+	if lo < 0 {
+		return 0, 0
+	}
+	return lo, hi + 1
+}
+
 // pickFamily returns the face of a family closest to a style: the one
 // whose weight and style match, and failing both, the one that matches
 // the weight, as DirectWrite picks.
@@ -648,12 +679,6 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 			glyphs[k].X = x
 			x += glyphs[k].Advance
 		}
-		rune := func(k int) int {
-			if k < len(glyphs) {
-				return glyphs[k].Cluster
-			}
-			return len(text)
-		}
 		// A line holds a run per font: a span of another size or family
 		// draws its own glyphs, and the line makes room for them.
 		var runs []shapedRun
@@ -662,17 +687,21 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 			for end < to && glyphs[end].Font == glyphs[start].Font {
 				end++
 			}
-			runeFrom, runeTo := rune(start), rune(end)
-			if runeTo < runeFrom {
-				runeFrom, runeTo = runeTo, runeFrom
-			}
+			runeFrom, runeTo := runRange(glyphs, start, end)
 			runs = append(runs, shapedRun{font: glyphs[start].Font, start: runeFrom, end: runeTo, glyphs: glyphs[start:end]})
 			start = end
 		}
 		if len(runs) == 0 {
 			return
 		}
-		lines = append(lines, shapedLine{start: runs[0].start, end: runs[len(runs)-1].end, runs: runs})
+		// The line spans every run it holds, whichever direction its
+		// glyphs run in: a right-to-left line's runs come in the order
+		// its glyphs do, which is the reverse of its runes' (#XP-386).
+		lineFrom, lineTo := runs[0].start, runs[0].end
+		for _, r := range runs[1:] {
+			lineFrom, lineTo = min(lineFrom, r.start), max(lineTo, r.end)
+		}
+		lines = append(lines, shapedLine{start: lineFrom, end: lineTo, runs: runs})
 	}
 	prev := 0
 	for _, b := range breaks {

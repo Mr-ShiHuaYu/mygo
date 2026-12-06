@@ -70,7 +70,16 @@ func (s *System) breakLines(text []rune, style Style, spans []Span, width, inden
 			}
 			out = append(out, l)
 		}
+		// Where the shaping of what is left starts. A right-to-left
+		// paragraph's lines come in visual order, its last runes' line
+		// first, so the line just taken began at the smallest rune laid
+		// out rather than ending at the largest: taking its end would
+		// place the rest past the paragraph and stop at one line
+		// (#XP-386).
 		end := out[len(out)-1].end
+		if rtl {
+			end = out[len(out)-1].start
+		}
 		if end <= pos {
 			break
 		}
