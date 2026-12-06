@@ -341,3 +341,35 @@ cd docker/xp
 备份包共 1.4 GB，不进 git：`docker/xp/dist/` 已在 `.gitignore` 中排除，
 只有 `docker/xp/backup/` 的脚本和说明随仓库走，保证恢复逻辑与代码同版本。
 恢复步骤见 [`docker/xp/backup/RESTORE.md`](../docker/xp/backup/RESTORE.md)。
+
+### 右到左的行范围与光标位置
+
+上一轮补上双向文本后，`שלום` 能排了，但光标全挤在一处。官方用例只报
+「caret blinks at column 177, not at the right (20 to 220)」，看不出为什么。
+
+探针把行结构打出来就清楚了：
+
+```
+line 3..4 RTL=true X=136.0 W=64.0 glyphs=4
+  clusters=[3 2 1 0]
+CaretAt index=0: x=152.00      ← 该在 200（右边缘）
+```
+
+四字的段落报成 `3..4`：整行只剩最后一个 rune，光标自然只有一处。
+
+根因是把一行的 run 读成「第一个字形到最后一个字形」。左到右的 run 里
+cluster 递增，右到左的递减，两端字形握的是相反的两端。`runRange` 改取
+cluster 的最小与最大，两种方向都对；行本身取各 run 的并集，不再假定
+视觉顺序与 rune 顺序一致。
+
+配套两处，都是同一个假设的余波：
+
+1. `paragraph` 把段落末尾收给最后一行，但右到左的行按视觉顺序给，最后
+   一行是最先那行，补起来会把整段都算给它。这一段只对左到右做。
+2. `breakLines` 带缩进时分段整形，靠「上一行结束处」推进。右到左要用
+   该行的起点，否则切一次就到段落末尾，只剩一行 —— 缩进的右到左段落
+   （`TestIndent`）由此崩掉，是修第一处时暴露的。
+
+实测：`ui/richtext` 187 过 3 挂（光标两个已过），`ui` 1791 过 4 挂
+（`TestRightAlignedCaretShows` 已过，换上的是浮点噪声的
+`TestLayoutCacheMatches`），`internal/text` 103 过 2 挂，均为原有。

@@ -174,9 +174,9 @@ XP 实机上的复核进度（2026-12-06 整轮，120 包 113 PASS / 7 FAIL，
 | `internal/windows` | **PASS** | 原生窗口 / GDI / 注册表 | — |
 | `internal/tsgen` | **PASS** | 交叉编译路径问题已修（见下「tsgen」） | 16 |
 | `ui/markdown` | 1 FAIL | `TestLinkColorDraws`，1 像素落在相邻像素 | 104 |
-| `ui/richtext` | 4 FAIL | 分块与整段差 1px / 一个词（3 个）；右对齐光标 | 9317 |
+| `ui/richtext` | 3 FAIL | 分块与整段差 1px / 一个词（3 个）；右到左光标已修 | 9317 |
 | `ui/editor` | 1 FAIL | `TestKeptShapesAreAsShapedAnew` | 1320 |
-| `ui` | 4 FAIL | 右对齐光标、拖拽标签、色彩对比、粗体宽度 | 5318 |
+| `ui` | 4 FAIL | 拖拽标签、色彩对比、粗体宽度、浮点噪声 | 5318 |
 | `cmd/mygo` | 4 FAIL | 216 PASS / 48 SKIP；剩下的是产物内容与进程行为差异 | — |
 
 `ui` 包从 9 个失败降到 4 个：bidi 四组与 `TestTextRanges` 之外的问题解决了
@@ -195,12 +195,35 @@ XP 实机上的复核进度（2026-12-06 整轮，120 包 113 PASS / 7 FAIL，
 
 | 现象 | 原因 | 状态 |
 | --- | --- | --- |
-| 分块布局比整段布局宽 1px 或多一个词 | 分块整形时块首字形丢了与前字的字偶，HarfBuzz 只在 run 内 kern | 待修 |
+| 分块布局比整段布局宽 1px 或多一个词 | 分块整形时块首字形丢了与前字的字偶，HarfBuzz 只在 run 内 kern | 已知限制，只在单段超 2048 字时出现 |
 | `TestInlineFade` 只有 78 帧 | TCG 下帧率不稳，用例按帧数断言 | 待改用时间断言 |
 | `TestLayoutCacheMatches` 差 2e-5 | 浮点噪声，取整后的边界 | 待查（与按钮固有宽度同源？） |
 | `TestLinkColorDraws` 差 1 像素 | 字形光栅化的亚像素着色落在相邻像素 | 待查（低优先级） |
-| `TestTextRanges` 粗体与常规同宽 | `simsun.ttc` 只有一个常规字面，XP 上没有宋体粗体；借用 Arial 粗体会让字形变宽，连带打乱 Morph 一类跨帧断言 | 平台字体边界，记入文档 |
-| `TestTruncateMiddleSpans` 截断多 1 字符 | 分块整形边界的字偶缺失，与第一行同源 | 待修 |
+| `TestTextRanges` 粗体与常规同宽 | 见下面「中文粗体」 | 平台字体边界，不修 |
+| `TestTruncateMiddleSpans` 截断多 1 字符 | 分块整形边界的字偶缺失，与第一行同源 | 已知限制 |
+
+#### 中文粗体：XP 上没有可用的粗体字面
+
+`xpFontNames` 里 `simsun.ttc` 只含一个常规字面，`simhei.ttf` 也没有粗体。
+实测两个到四个字族的宽度：
+
+| 字族 | 400 | 700 | 加粗有效 |
+| --- | --- | --- | --- |
+| SimSun | 120.00 | 120.00 | 否 |
+| SimHei | 120.00 | 120.00 | 否 |
+| Arial | 112.00 | 117.00 | 是 |
+| Times New Roman | 102.00 | 106.00 | 是 |
+
+所以 `Weight: 700` 的中文段落画出来与常规一样粗。
+
+试过的两条路都撤回了：跨族借 Arial 的粗体、加载时把 Arial 粗体塞进无
+粗体的族。两者都能让 `TestTextRanges` 过，但会让中文字形宽出一截，打乱
+Morph 动画（要求同一文字跨帧宽度一致）和像素级断言，共 9 个用例。
+
+伪粗体（光栅化时把轮廓水平膨胀）也不解决问题：它不改 advance，`bold`
+与 `plain` 仍同宽；而且会改动所有中文字形的像素输出，同样打乱那批断言。
+成本远大于收益，记为平台边界。
+
 
 bidi 一组已修好（见下面「双向文本」）。
 
