@@ -86,24 +86,54 @@ XP 安装本身在 TCG 下要 20~40 分钟，中途宿主机休眠导致容器�
 `go test -exec=/bin/true ./...` 全部通过（120 个包）。冒烟程序（窗口 +
 中文排版 + CPU 渲染）在 XP 上稳定通过。
 
-XP 实机测试最近一轮（2026-12-06）：`internal/windows` 和 `ui/markdown` 全部通过；
-`ui/richtext`、`ui/editor`、`ui` 仍有失败，合计 22 个用例，外加 `ui` 的
-`TestLayoutCacheMatches` 挂起。逐包记录见
-[`docker/xp/testrunner/last-run.txt`](../docker/xp/testrunner/last-run.txt)（12 月 4 日那一轮）。
+XP 实机测试（2026-12-06，同一批二进制）：
 
 | 包 | 结果 | 说明 |
 | --- | --- | --- |
-| `internal/windows` | PASS | 修了 `RegDeleteTreeW`（Vista 才有）、`Seek` 调用方的 386 传参、两处结构体布局 |
-| `ui/markdown` | PASS | 制表位与链接下划线在 12 月 4 日之后已经好了，那轮用的是旧二进制 |
-| `ui/editor` | 3 FAIL | `TestReplacementsElements`、`TestReplacementsPaint`、`TestKeptShapesAreAsShapedAnew` |
-| `ui/richtext` | 13 FAIL | 分块与整段的行宽对不上：`chunked W 1136.875` 对 `whole W 560.875` |
-| `ui` | 6 FAIL + 挂起 | `TestLayoutCacheMatches` 卡住不返回（此前是 `slice bounds out of range [11:10]`） |
+| `internal/text` | **PASS** | 字形步进取整像素后，行宽与引擎自洽 |
+| `internal/windows` | **PASS** | `RegDeleteTreeW`（Vista 才有）、`Seek` 的 386 传参、结构体布局 |
+| `ui/markdown` | **PASS** | |
+| `ui/richtext` | 3 FAIL | 分块与整段仍差一行（`quote_list` 差 1px，`code_block` 差一个词），另加右对齐光标、滚动虚拟化 |
+| `ui/editor` | 1 FAIL | `TestKeptShapesAreAsShapedAnew` |
+| `ui` | 11 FAIL | bidi 两组、本地化/DPI 一组、`TestLayoutCacheMatches`、`TestDragSelectScrollsAtEdge` 等 |
 
-分块对不上的机制已经查到了大半：`ui/richtext` 给每个块尾部追加一个占位符
-（`ObjectReplacement`，宽度是 `look.width+1`），`chunk` 与 `whole` 的行数因此
-差一行，而 XP 引擎把这个占位符并进了最后一行，行宽就多出整整一个
-`ObjectWidth`。`End` 多 1、`W` 多 576 到 1136，都是这一个字符。
-同一份代码在 Linux 上过，所以是 XP 引擎的行内对象处理，不是分块逻辑。
+这一轮修掉的三件事，都记在下面的「行内对象」「步进取整」「字体放手」里。
+
+### 行内对象按 span 的宽度占位
+
+`ui/richtext` 给每个块尾追加一个 `ObjectReplacement`（宽度 `look.width+1`）。
+XP 引擎把整段交给 HarfBuzz，连占位符一起整形，量到的是字体里 U+FFFC 的
+`.notdef` 宽度，于是块的行宽多出整整一个 `ObjectWidth`，附件/公式的插入点
+也偏了（`caret after the object at 21.78, box {W:40}`）。
+
+`shape` 现在按 span 切开：对象位置发一个 `Advance=ObjectWidth` 的 `Object`
+字形，两边文本单独整形。richtext 的失败从 13 降到 10。
+
+### 步进取整像素
+
+HarfBuzz 的步进是 1/64 像素。这很准，但准的是「这一段单独整形」的结果：
+它只在 run 内做 kern，一个块的第一个字丢了与前一个字的字偶，步进差 8/64。
+整段布局没有这个损失，于是同一个断点前一边刚好放得下、另一边差 0.001 像素
+放不下——断行差一个词，行宽差一整块。
+
+GDI 本来就按整像素给步进（`GetTextExtentPoint32` 返回整数），这里也对齐：
+
+```go
+return float32(math.Round(float64(g.Advance)/64)) + letterSpacing
+```
+
+| 包 | 改前 | 改后 |
+| --- | --- | --- |
+| `ui/richtext` | 10 FAIL | 3 FAIL |
+| `ui/editor` | 3 FAIL | 1 FAIL |
+| `ui` | 12 FAIL | 7–11 FAIL（跑得快的轮次里 7 个） |
+
+### 字体放手
+
+`EndFrame` 在引擎的 Font 数超过 512 时让它们全部走，`TestContentTransitionAcrossFontFlush`
+等的就是这个。XP 引擎没实现 `fontForgetter`，那一帧永远不来，用例跑到 1000 帧
+自尽。补上 `fontCount`/`forgetFonts`/`releaseFonts`：按 (face, size) 计数，
+释放时清空缓存，系统字体文件本身留着。
 
 ## 在自己机器上跑
 
@@ -117,9 +147,14 @@ GOROOT=$GOROOT ./testrunner/run-all.sh   # 构建 120 个 test.exe 并布置到�
 
 `xp-run.sh <包> [用例名]` 把那个包的二进制送进 XP 跑一遍，等它写出
 `shared/test-results/<包>.log` 再打印失败行；改一个包时不必等两小时的整轮。
-它靠 `vnc.py` 打字驱动 guest，两个细节写在脚本开头：共享目录要用 UNC 路径
-（盘符每次登录都要重映射），命令要走 `cmd /c`（Run 的 ShellExecute 对网络路径
-上的脚本弹安全警告，而那个警告框不吃回车）。
+它靠 `vnc.py` 打字驱动 guest。三个细节写在脚本里，都是踩过的：
+
+- 共享目录先用 `pushd` 映射成一个盘符，后面全部用那个盘符。cmd 不能 `cd`
+  到 UNC 路径，而且**重定向到 UNC 会静默失败**——上一版因此整个包跑完却没写
+  日志，白等十分钟。
+- 命令走 `cmd /c`：Run 的 ShellExecute 对网络路径上的脚本弹安全警告，而那个
+  警告框不吃回车。
+- 批处理必须是 CRLF，cmd 逐行读。
 
 ## 在自己机器上跑
 
