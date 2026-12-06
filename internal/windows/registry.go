@@ -76,10 +76,47 @@ func regDeleteValue(root uintptr, path, name string) error {
 	return nil
 }
 
-// regDeleteTree removes a key and everything in it.
+// regDeleteTree removes a key and everything in it. RegDeleteTreeW comes
+// with Vista: XP walks the tree and deletes it from the leaves up.
 func regDeleteTree(root uintptr, path string) error {
-	if r, _, _ := procRegDeleteTreeW.Call(root, uintptr(unsafe.Pointer(u16(path)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
+	if procRegDeleteTreeW.Find() == nil {
+		if r, _, _ := procRegDeleteTreeW.Call(root, uintptr(unsafe.Pointer(u16(path)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
+			return fmt.Errorf("mygo: cannot delete registry key %s: %w", path, syscall.Errno(r))
+		}
+		return nil
+	}
+	if err := regDeleteSubkeys(root, path); err != nil {
+		return err
+	}
+	// Empty now, which is what XP's RegDeleteKeyW insists on.
+	if r, _, _ := procRegDeleteKeyW.Call(root, uintptr(unsafe.Pointer(u16(path)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
 		return fmt.Errorf("mygo: cannot delete registry key %s: %w", path, syscall.Errno(r))
 	}
 	return nil
+}
+
+// regDeleteSubkeys deletes the keys under path, each with its own
+// subtree.
+func regDeleteSubkeys(root uintptr, path string) error {
+	const keyEnumerate = 0x20019 | 0x0008 // KEY_READ | KEY_ENUMERATE_SUB_KEYS
+	var key uintptr
+	if r, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, keyEnumerate, uintptr(unsafe.Pointer(&key))); r != 0 {
+		return nil // gone already
+	}
+	defer procRegCloseKey.Call(key)
+	for {
+		buf := make([]uint16, 256)
+		n := uint32(len(buf))
+		// Always the first one: deleting it moves the rest down.
+		r, _, _ := procRegEnumKeyExW.Call(key, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n)), 0, 0, 0, 0)
+		if r == 259 { // ERROR_NO_MORE_ITEMS
+			return nil
+		}
+		if r != 0 {
+			return fmt.Errorf("mygo: cannot list the keys of %s: %w", path, syscall.Errno(r))
+		}
+		if err := regDeleteTree(root, path+`\`+syscall.UTF16ToString(buf[:n])); err != nil {
+			return err
+		}
+	}
 }

@@ -20,13 +20,19 @@ import (
 // bitmap and the tooltip.
 func TestThumbButtonLayout(t *testing.T) {
 	var b thumbButton
+	// hIcon is a handle: eight bytes on 64-bit Windows, four on 32-bit,
+	// where the tooltip that follows it starts four bytes earlier.
+	tip, size := uintptr(24), uintptr(552)
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		tip, size = 20, 548
+	}
 	if got, want := unsafe.Offsetof(b.icon), uintptr(16); got != want {
 		t.Errorf("the icon lies at %d, want %d", got, want)
 	}
-	if got, want := unsafe.Offsetof(b.tip), uintptr(24); got != want {
+	if got, want := unsafe.Offsetof(b.tip), tip; got != want {
 		t.Errorf("the tooltip lies at %d, want %d", got, want)
 	}
-	if got, want := unsafe.Sizeof(b), uintptr(552); got != want {
+	if got, want := unsafe.Sizeof(b), size; got != want {
 		t.Errorf("the button is %d bytes, want %d", got, want)
 	}
 }
@@ -60,6 +66,7 @@ func TestThumbButtonTipAndFlags(t *testing.T) {
 // TestThumbBarState checks PNG validation with skipTaskbar, nil updates
 // keeping icons, replacements, and atomic rollback on a bad PNG.
 func TestThumbBarState(t *testing.T) {
+	xpShell(t)
 	makePNG := func(c color.RGBA) []byte {
 		var buf bytes.Buffer
 		img := image.NewRGBA(image.Rect(0, 0, 32, 32))

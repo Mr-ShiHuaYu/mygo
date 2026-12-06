@@ -247,6 +247,7 @@ var (
 	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
 	procRegDeleteTreeW   = advapi32.NewProc("RegDeleteTreeW")
 	procRegEnumKeyExW    = advapi32.NewProc("RegEnumKeyExW")
+	procRegDeleteKeyW    = advapi32.NewProc("RegDeleteKeyW")
 
 	// ntdll
 	procRtlGetVersion = ntdll.NewProc("RtlGetVersion")

@@ -27,6 +27,11 @@ docker/xp/shared/zoneinfo.zip
 docker/xp/shared/tests-done.txt
 docker/xp/shared/*.log
 docker/xp/shared/*.exe
+# Tools copied into the share to drive the guest, not part of the tree.
+docker/xp/shared/socat
+docker/xp/shared/libwrap.so.0
+docker/xp/shared/*.ppm
+docker/xp/shared/r.bat
 docker/xp/oem/*.exe
 # run-all.sh builds the runner next to its source so stage-repo.sh can copy it.
 docker/xp/testrunner/*.exe

@@ -12,6 +12,7 @@ import (
 // that the shell's taskbar list answers to it: with a wrong IID,
 // CoCreateInstance fails with E_NOINTERFACE and progress bars never show.
 func TestTaskbarList(t *testing.T) {
+	xpShell(t)
 	want := GUID{0xea1afb91, 0x9e28, 0x4b86, [8]byte{0x90, 0xe9, 0x9e, 0x9f, 0x8a, 0x5e, 0xef, 0xaf}}
 	if iidITaskbarList3 != want {
 		t.Fatalf("IID_ITaskbarList3 = %#v, want %#v", iidITaskbarList3, want)

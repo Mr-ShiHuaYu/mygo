@@ -218,6 +218,7 @@ func inRecycleBin(t *testing.T, path string) bool {
 }
 
 func TestTrashItem(t *testing.T) {
+	xpShell(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	procCoInitializeEx.Call(0, coinitApartmentThreaded)
@@ -264,6 +265,7 @@ func TestTrashItem(t *testing.T) {
 }
 
 func TestTrashItemResult(t *testing.T) {
+	xpShell(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	procCoInitializeEx.Call(0, coinitApartmentThreaded)
@@ -322,6 +324,7 @@ func TestTrashItemResult(t *testing.T) {
 }
 
 func TestTrashItemKeepsAnItemTooBigForTheRecycleBin(t *testing.T) {
+	xpShell(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); failed(r) {
@@ -372,6 +375,7 @@ func TestTrashItemKeepsAnItemTooBigForTheRecycleBin(t *testing.T) {
 }
 
 func TestTrashItemRecyclesAFileAsBigAsTheRecycleBin(t *testing.T) {
+	xpShell(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); failed(r) {
@@ -413,6 +417,7 @@ func TestDefaultRecycleBinCapacity(t *testing.T) {
 }
 
 func TestTrashItemFailsWhenWindowsDeletesAFileAllTheSame(t *testing.T) {
+	xpShell(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); failed(r) {

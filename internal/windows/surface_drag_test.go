@@ -65,7 +65,7 @@ func checkTransferDataStream(t *testing.T, format uint16, clipboard bool, payloa
 		t.Fatalf("GetData returned an invalid stream: %+v", medium)
 	}
 	var position uint64
-	if hr := comCall(medium.Handle, 5, 0, 1, uintptr(unsafe.Pointer(&position))); failed(hr) { // STREAM_SEEK_CUR
+	if hr := streamSeek(medium.Handle, 0, streamSeekCur, &position); failed(hr) {
 		t.Fatal(hresultError("IStream::Seek", hr))
 	}
 	if position != uint64(len(payload)) {

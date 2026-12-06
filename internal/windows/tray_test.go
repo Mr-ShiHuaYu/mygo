@@ -80,6 +80,7 @@ func TestWhiten(t *testing.T) {
 // window: it stays unadded, which the next add retries, and the log says
 // so once, rather than every time.
 func TestTrayRefused(t *testing.T) {
+	xpShell(t)
 	var out bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&out)

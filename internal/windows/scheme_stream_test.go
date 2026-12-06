@@ -136,8 +136,15 @@ func TestBodyStreamInterfaces(t *testing.T) {
 		t.Errorf("Stat = %#x, %+v; want S_OK, a stream of 12345 bytes", hr, st)
 	}
 	release(s)
-	if unsafe.Sizeof(statstg{}) != 80 {
-		t.Errorf("STATSTG takes %d bytes, want 80", unsafe.Sizeof(statstg{}))
+	// STATSTG starts with a pointer and holds three 64-bit times: Windows's
+	// headers make it 80 bytes on 64-bit and 72 on 32-bit, where that
+	// pointer is half as wide.
+	want := uintptr(80)
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		want = 72
+	}
+	if n := unsafe.Sizeof(statstg{}); n != want {
+		t.Errorf("STATSTG takes %d bytes, want %d", n, want)
 	}
 }
 
