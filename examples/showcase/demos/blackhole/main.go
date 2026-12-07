@@ -13,3 +13,5 @@
 // The scene renders at a resolution of its own, which drops while frames
 // come late and rises again once they keep up, as games do.
 package blackhole
+
+import ()

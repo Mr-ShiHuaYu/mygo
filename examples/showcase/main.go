@@ -13,7 +13,11 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	// MyGo's own strings in Chinese, which SetLanguages asks for.
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 
 	"github.com/egoist/mygo/examples/showcase/demos/blackhole"
 	"github.com/egoist/mygo/examples/showcase/demos/chart-streaming"
@@ -22,9 +26,11 @@ import (
 	"github.com/egoist/mygo/examples/showcase/demos/code-editor"
 	"github.com/egoist/mygo/examples/showcase/demos/confetti"
 	"github.com/egoist/mygo/examples/showcase/demos/counter-native"
+	"github.com/egoist/mygo/examples/showcase/demos/drag-drop"
 	"github.com/egoist/mygo/examples/showcase/demos/effort-slider"
 	"github.com/egoist/mygo/examples/showcase/demos/farm"
 	"github.com/egoist/mygo/examples/showcase/demos/flyout"
+	"github.com/egoist/mygo/examples/showcase/demos/gallery"
 	"github.com/egoist/mygo/examples/showcase/demos/loading"
 	"github.com/egoist/mygo/examples/showcase/demos/markdown-chat"
 	"github.com/egoist/mygo/examples/showcase/demos/mayoi"
@@ -32,9 +38,12 @@ import (
 	"github.com/egoist/mygo/examples/showcase/demos/native-module"
 	"github.com/egoist/mygo/examples/showcase/demos/permissionflow"
 	"github.com/egoist/mygo/examples/showcase/demos/piano"
+	"github.com/egoist/mygo/examples/showcase/demos/sf-symbols"
+	"github.com/egoist/mygo/examples/showcase/demos/text-buffer"
 	"github.com/egoist/mygo/examples/showcase/demos/text-input"
 	"github.com/egoist/mygo/examples/showcase/demos/timeline"
 	"github.com/egoist/mygo/examples/showcase/demos/vibrancy"
+	"github.com/egoist/mygo/examples/showcase/demos/wind"
 )
 
 // sources holds the examples' source, to show and copy.
@@ -48,7 +57,12 @@ type demo struct {
 	// title is the Chinese name the list shows, and desc what it does.
 	title string
 	desc  string
-	show  func(w *mygo.Window, c *ui.Context)
+	// show returns the example's view, which the window calls on the frames
+	// it draws.
+	show func() func()
+	// ownChrome tells that the example brings its own sidebar, as the
+	// gallery does, so that the window does not stack another beside it.
+	ownChrome bool
 }
 
 // demos is every example the window shows, in the order they are listed.
@@ -59,10 +73,12 @@ var demos = []demo{
 	{name: "clipboard", title: "剪贴板", desc: "便签，自带剪贴板与拖拽表示", show: clipboard.Show},
 	{name: "code-editor", title: "代码编辑器", desc: "代码编辑器，带文件列表与语法高亮", show: codeeditor.Show},
 	{name: "confetti", title: "彩带", desc: "跟随指针爆开的彩带", show: confetti.Show},
+	{name: "drag-drop", title: "拖放", desc: "卡片在面板之间拖放，跨过窗口边界", show: dragdrop.Show},
 	{name: "counter-native", title: "计数器", desc: "原生界面计数器，纯 Go 绘制，无需网页", show: counternative.Show},
 	{name: "effort-slider", title: "力度滑块", desc: "带力度刻度的滑块", show: effortslider.Show},
 	{name: "farm", title: "农场", desc: "一片生长中的庄稼，由 Go 绘制", show: farm.Show},
 	{name: "flyout", title: "浮层面板", desc: "从锚点飞出的浮层面板", show: flyout.Show},
+	{name: "gallery", title: "UI 组件巡览", desc: "控件、文本、列表、图表、富文本、动效，共十三页", show: gallery.Show, ownChrome: true},
 	{name: "loading", title: "加载状态", desc: "各种加载占位样式", show: loading.Show},
 	{name: "markdown-chat", title: "Markdown 聊天", desc: "聊天界面，边接收边渲染 Markdown", show: markdownchat.Show},
 	{name: "mayoi", title: "Mayoi 角色", desc: "由 Go 绘制的角色，会呼吸", show: mayoi.Show},
@@ -70,99 +86,136 @@ var demos = []demo{
 	{name: "native-module", title: "原生模块", desc: "原生模块：语言分析、纹理、地图", show: nativemodule.Show},
 	{name: "permissionflow", title: "权限流程", desc: "权限申请提示与后续流程", show: permissionflow.Show},
 	{name: "piano", title: "钢琴", desc: "可弹奏的钢琴，琴键由 Go 绘制", show: piano.Show},
+	{name: "sf-symbols", title: "系统符号", desc: "SF Symbols 图标集，按名称检索", show: sfsymbols.Show},
+	{name: "text-buffer", title: "文本缓冲区", desc: "十万行的索引式文本缓冲区", show: textbuffer.Show},
 	{name: "text-input", title: "文本输入", desc: "各种文本输入框", show: textinput.Show},
 	{name: "timeline", title: "时间轴", desc: "沿时间轴排列的事件", show: timeline.Show},
 	{name: "vibrancy", title: "半透明材质", desc: "内容背后的半透明材质", show: vibrancy.Show},
+	{name: "wind", title: "风场", desc: "粒子随风流动，可调风向", show: wind.Show},
 }
 
-// showcase is the window's state.
+var (
+	page    = s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
+	sidebar = s.Of(s.Width(220), s.NoShrink(true), s.Height(s.Fill))
+	header  = s.Of(s.Padding(14), s.Gap(2), s.NoShrink(true))
+	title   = s.Of(s.FontSize(15), s.FontWeight(s.Bold))
+	muted   = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	grow    = s.Of(s.Grow(1), s.MinHeight(0))
+	listGap = s.Of(s.Padding(8), s.Gap(1))
+	item    = s.Of(s.Width(s.Fill), s.Height(40))
+	body    = s.Of(s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip), s.Padding(12))
+	toolbar = s.Of(s.Direction(s.Horizontal), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true))
+	heading = s.Of(s.Grow(1), s.Gap(2))
+	source  = s.Of(s.Height(340), s.NoShrink(true))
+	code    = s.Of(s.Font("monospace"), s.FontSize(13))
+)
+
+// showcase is what the window remembers: which example is shown, which one
+// is on the clipboard, and whether the source shows under it.
 type showcase struct {
-	cur int
-	// open is whether the source under the example is shown.
-	open bool
-	// copied is the example whose source the last copy took, -1 for none.
-	copied int
-	// win is the window the examples draw in, which an example that opens a
-	// flyout of its own anchors it to.
-	win *mygo.Window
+	cur    *ui.Signal[int]
+	copied *ui.Signal[int]
+	open   *ui.Signal[bool]
+	// back puts the window's sidebar back after a page that hid it.
+	back *ui.Signal[bool]
 }
 
-func (s *showcase) view(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		s.list(c)
-		ui.Divider(c).Vertical()
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() { s.page(c) })
+// view draws the whole window: the examples at the left, the chosen one and
+// its source at the right.
+func (s *showcase) view() {
+	ui.Row().Style(page).Children(func() {
+		// The gallery brings a sidebar of its own: another beside it would
+		// read as two menus, so it is let alone, and the way back to it is
+		// the way out of the page.
+		ui.Show(func() bool {
+			i := s.cur.Get()
+			own := i >= 0 && i < len(demos) && demos[i].ownChrome
+			return !own || s.back.Get()
+		}, func() {
+			s.list()
+			ui.Divider()
+		})
+		ui.Column().Style(grow).Children(s.page)
 	})
 }
 
+// chosen is the example shown, or the first one where none is.
 // list draws the examples at the left.
-func (s *showcase) list(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(220).MinWidth(220).MaxWidth(220).Fill().Shrink(0).Children(func() {
-		ui.Column(c).Padding(14).Gap(2).Shrink(0).Children(func() {
-			ui.Text(c, "MyGo 示例集").FontSize(15).Bold()
-			ui.Textf(c, "共 %d 个原生界面示例", len(demos)).FontSize(11).TextColor(t.TextMuted)
+func (s *showcase) list() {
+	ui.Column().Style(sidebar).Children(func() {
+		ui.Column().Style(header).Children(func() {
+			ui.Text("MyGo 示例集").Style(title)
+			ui.Textf("共 %d 个原生界面示例", len(demos)).Style(muted)
 		})
-		ui.Divider(c)
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(8).Gap(1).Children(func() {
+		ui.Divider()
+		ui.ScrollView().Style(grow).Children(func() {
+			ui.Column().Style(listGap).Children(func() {
 				for i := range demos {
 					d := &demos[i]
-					if ui.Button(c.Key(i), d.title).FillWidth().Height(40).
-						TextAlign(ui.Start).Selected(i == s.cur).Clicked() {
-						if i != s.cur {
-							s.cur, s.copied = i, -1
-						}
-					}
+					ui.Button(d.title).Style(item).
+						Selected(func() bool { return s.cur.Get() == i }).
+						OnClick(func() { s.cur.Set(i) })
 				}
 			})
 		})
 	})
 }
 
-// page draws the chosen example and its source.
-func (s *showcase) page(c *ui.Context) {
-	t := c.Theme()
-	d := &demos[s.cur]
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, d.name).FontSize(17).Bold()
-				ui.Text(c, d.desc).FontSize(11).TextColor(t.TextMuted)
-			})
-			label := "复制代码"
-			if s.copied == s.cur {
-				label = "已复制"
+// page draws the chosen example and, folded away until asked for, its source.
+//
+// The example is chosen by index, and the signal behind it is read inside
+// the element that shows it: a signal read outside a binding reads once.
+func (s *showcase) page() {
+	ui.Column().Style(grow).Children(func() {
+		// Made anew only when another example is chosen: the example keeps the
+		// state it builds, and a fresh one starts with a fresh state.
+		ui.DynamicOn(func() int { return s.cur.Get() }, func(i int) {
+			if i < 0 || i >= len(demos) {
+				return
 			}
-			if ui.Button(c.Key("copy"), label).Clicked() {
-				c.WriteClipboard(s.source(d.name))
-				s.copied = s.cur
-			}
-			toggle := "展开代码"
-			if s.open {
-				toggle = "收起代码"
-			}
-			if ui.Button(c.Key("fold"), toggle).Clicked() {
-				s.open = !s.open
-			}
-		})
-		ui.Divider(c)
-		ui.Box(c).Grow(1).Clip().Padding(12).Children(func() {
-			d.show(s.win, c)
-		})
-		if s.open {
-			ui.Divider(c)
-			ui.Box(c).Height(340).Shrink(0).Children(func() {
-				ui.ScrollBoth(c).Fill().Padding(12).Children(func() {
-					// Selectable with the mouse and the keyboard, which takes
-					// no typing, so that a part of the listing goes to the
-					// clipboard as any text does; the Copy button above still
-					// takes the whole of it.
-					ui.Text(c, s.source(d.name)).Font("monospace").FontSize(13).
-						PreserveSpaces().Selectable()
+			s.head(&demos[i], i)
+			ui.Divider()
+			// The example draws in what is left, replaced whole when another
+			// is chosen.
+			ui.Box().Style(body).Children(demos[i].show())
+			ui.Show(s.open, func() {
+				ui.Divider()
+				ui.Box().Style(source).Children(func() {
+					ui.ScrollView().Style(grow).Children(func() {
+						ui.Text(s.source(demos[i].name)).Style(code)
+					})
 				})
 			})
+		})
+	})
+}
+
+// head draws the chosen example's name, what it does, and its buttons.
+func (s *showcase) head(d *demo, i int) {
+	ui.Row().Style(toolbar).Children(func() {
+		// A page that hides the window's sidebar brings the way back itself.
+		if d.ownChrome {
+			ui.Button("← 示例列表").OnClick(func() { s.back.Set(true) })
 		}
+		ui.Column().Style(heading).Children(func() {
+			ui.Text(d.name).Style(title)
+			ui.Text(d.desc).Style(muted)
+		})
+		ui.Button(func() string {
+			if s.copied.Get() == i {
+				return "已复制"
+			}
+			return "复制代码"
+		}).OnClick(func() {
+			ui.Current().Clipboard().SetText(s.source(d.name))
+			s.copied.Set(i)
+		})
+		ui.Button(func() string {
+			if s.open.Get() {
+				return "收起代码"
+			}
+			return "展开代码"
+		}).OnClick(func() { s.open.Set(!s.open.Get()) })
 	})
 }
 
@@ -176,18 +229,15 @@ func (s *showcase) source(name string) string {
 }
 
 func main() {
-	s := &showcase{copied: -1}
-	// Start on an example drawn without a GPU: those that draw with shaders
-	// have nothing to show on a machine without one, as Windows XP is.
-	for i := range demos {
-		if demos[i].name == "counter-native" {
-			s.cur = i
-			break
-		}
-	}
 	mygo.App.SetLanguages("zh-CN")
 	mygo.App.WhenReady(func() {
-		s.win = mygo.NewWindow(mygo.WindowOptions{
+		s := &showcase{
+			cur:    ui.NewSignal(startOn()),
+			copied: ui.NewSignal(-1),
+			open:   ui.NewSignal(false),
+			back:   ui.NewSignal(false),
+		}
+		mygo.NewWindow(mygo.WindowOptions{
 			Title:   "MyGo 示例集",
 			Width:   1100,
 			Height:  720,
@@ -197,4 +247,16 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// startOn is the example shown first: one drawn without a GPU, since those
+// that draw with shaders have nothing to show on a machine without one, as
+// Windows XP is.
+func startOn() int {
+	for i := range demos {
+		if demos[i].name == "counter-native" {
+			return i
+		}
+	}
+	return 0
 }

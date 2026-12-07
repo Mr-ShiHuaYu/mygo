@@ -12,15 +12,26 @@ package permissionflow
 
 import (
 	"github.com/egoist/mygo/plugins/permissionflow"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // row is a permission the system has, and what is known of it.
 type row struct {
-	p      permissionflow.Permission
+	p     permissionflow.Permission
+	state *ui.Signal[rowState]
+}
+
+// rowState is what is known of a permission: its status, the error
+// asking for it ended with, and whether it is being asked for.
+type rowState struct {
 	status permissionflow.Status
 	err    error
 	busy   bool
+}
+
+func newRow(p permissionflow.Permission, s permissionflow.Status) *row {
+	return &row{p: p, state: ui.NewSignal(rowState{status: s})}
 }
 
 // model is the state the window shows, and how it reaches the system,
@@ -31,60 +42,78 @@ type model struct {
 	guide   func(permissionflow.Permission)
 }
 
-func (m *model) view(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Padding(16, 16, 8).Gap(4).Children(func() {
-			ui.Text(c, "权限").FontSize(20).Bold()
-			ui.Text(c, "「申请」会让系统直接弹出提示；「引导」会打开系统设置，其中一栏放着应用，可拖进列表。").
-				TextColor(t.TextMuted)
+var (
+	fill    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	header  = s.Of(s.Padding(16, 16, 8, 16), s.Gap(4))
+	title   = s.Of(s.FontSize(20), s.FontWeight(s.Bold))
+	muted   = s.TextColor(s.Palette.TextMuted)
+	list    = s.Of(s.Padding(0, 16, 16, 16), s.Gap(8))
+	card    = s.Of(s.Direction(s.Horizontal), s.Gap(12), s.Padding(10, 12), s.Align(s.Center), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	name    = s.FontWeight(s.Bold)
+	empty   = s.Of(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))
+	details = s.Of(s.Grow(1), s.Gap(2))
+)
+
+func (m *model) view() {
+	ui.Column().Style(fill).Children(func() {
+		ui.Column().Style(header).Children(func() {
+			ui.Text("Permissions").Style(title)
+			ui.Text("Request asks with the system's prompt. Guide opens the system's settings, with the app to drag where they take it.").Style(muted)
 		})
 		if len(m.rows) == 0 {
-			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Text(c, "此系统不为应用保存这些权限。").TextColor(t.TextMuted)
+			ui.Column().Style(empty).Children(func() {
+				ui.Text("This system keeps none of these permissions for apps.").Style(muted)
 			})
 			return
 		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(0, 16, 16).Gap(8).Children(func() {
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(list).Children(func() {
 				for _, r := range m.rows {
-					m.rowView(c, r)
+					m.rowView(r)
 				}
 			})
 		})
 	})
 }
 
-func (m *model) rowView(c *ui.Context, r *row) {
-	t := c.Theme()
-	status, color := r.status.String(), t.TextMuted
-	switch {
-	case r.err != nil:
-		status, color = r.err.Error(), t.Danger
-	case r.status == permissionflow.Granted:
-		color = t.Success
-	}
-	ui.Row(c).Gap(12).Padding(10, 12).AlignItems(ui.Center).Radius(t.Radius).
-		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, r.p.Title()).Bold()
-			ui.Text(c, status).FontSize(12).TextColor(color)
+func (m *model) rowView(r *row) {
+	ui.Row().Style(card).Children(func() {
+		ui.Column().Style(details).Children(func() {
+			ui.Text(r.p.Title()).Style(name)
+			status := ui.Text(func() string {
+				if s := r.state.Get(); s.err != nil {
+					return s.err.Error()
+				}
+				return r.state.Get().status.String()
+			})
+			status.Style(s.Dynamic(func() s.Attr {
+				st := r.state.Get()
+				color := s.Palette.TextMuted
+				switch {
+				case st.err != nil:
+					color = s.Palette.Danger
+				case st.status == permissionflow.Granted:
+					color = s.Palette.Success
+				}
+				return s.Of(s.FontSize(12), s.TextColor(color))
+			}))
 		})
-		done := r.status == permissionflow.Granted
-		if ui.Button(c.Key(r.p+"-request"), "申请").Label("申请： " + r.p.Title()).Disabled(done || r.busy).Clicked() {
-			r.busy = true
-			m.request(r.p)
+		off := func() bool { s := r.state.Get(); return s.status == permissionflow.Granted || s.busy }
+		ask := func(fn func(permissionflow.Permission)) func() {
+			return func() {
+				r.state.Update(func(s rowState) rowState { s.busy = true; return s })
+				fn(r.p)
+			}
 		}
-		if ui.PrimaryButton(c.Key(r.p+"-guide"), "引导").Label("引导： " + r.p.Title()).Disabled(done || r.busy).Clicked() {
-			r.busy = true
-			m.guide(r.p)
-		}
+		ui.Button("Request").Label("Request " + r.p.Title()).Key(string(r.p) + "-request").Disabled(off).OnClick(ask(m.request))
+		ui.PrimaryButton("Guide").Label("Guide to " + r.p.Title()).Key(string(r.p) + "-guide").Disabled(off).OnClick(ask(m.guide))
 	})
 }
 
 // refresh checks every permission again.
 func (m *model) refresh() {
 	for _, r := range m.rows {
-		r.status, r.err = permissionflow.Check(r.p)
+		status, err := permissionflow.Check(r.p)
+		r.state.Update(func(s rowState) rowState { s.status, s.err = status, err; return s })
 	}
 }

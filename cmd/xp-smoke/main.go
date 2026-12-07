@@ -4,13 +4,14 @@
 // read the result without a GUI.
 //
 // Checks:
-//   1. process starts at all (PE 5.1 + runtime XP shims)
-//   2. the XP text engine loads C:\Windows\Fonts\simsun.ttc and shapes CJK
-//   3. ui.NewTester lays out Chinese text through the real engine
-//   4. a native UI window can be created and drawn (CPU renderer + GDI)
+//  1. process starts at all (PE 5.1 + runtime XP shims)
+//  2. the XP text engine loads C:\Windows\Fonts\simsun.ttc and shapes CJK
+//  3. ui.NewTester lays out Chinese text through the real engine
+//  4. a native UI window can be created and drawn (CPU renderer + GDI)
 //
 // Build (with the custom Go toolchain):
-//   GOOS=windows GOARCH=386 go build -o xp-smoke-386.exe ./cmd/xp-smoke
+//
+//	GOOS=windows GOARCH=386 go build -o xp-smoke-386.exe ./cmd/xp-smoke
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	sml "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -109,9 +111,11 @@ func main() {
 		}()
 		const want1 = "中文显示测试"
 		const want2 = "Windows XP 兼容"
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Text(c, want1).FontSize(24)
-			ui.Text(c, want2).FontSize(14)
+		tt := ui.NewTester(func() {
+			ui.Column().Children(func() {
+				ui.Text(want1).Style(sml.Of(sml.FontSize(24)))
+				ui.Text(want2).Style(sml.Of(sml.FontSize(14)))
+			})
 		}, 420, 220)
 		texts := tt.Texts()
 		logf("layout texts: %q", texts)
@@ -143,14 +147,17 @@ func main() {
 			Title:  "mygo - Windows XP (386)",
 			Width:  600,
 			Height: 320,
-			Content: ui.View(func(c *ui.Context) {
-				t := c.Theme()
-				ui.Column(c).Fill().Center().Gap(10).Background(ui.RGB(247, 248, 252)).Children(func() {
-					ui.Text(c, "中文显示测试").FontSize(34).Bold()
-					ui.Text(c, "Windows XP · 32 位 · 原生窗口").FontSize(16).TextColor(t.TextMuted)
-					ui.Text(c, "宋体字形由 mygo 文本引擎解析 simsun.ttc 并光栅化").FontSize(14)
-					ui.Text(c, "The quick brown fox 与中文混排，标点，符号：，。！？").FontSize(14)
-					ui.Text(c, "一二三四五六七八九十 · ＡＢＣ · ①②③").FontSize(14).TextColor(t.TextMuted)
+			Content: ui.View(func() {
+				ui.Column().Style(sml.Of(
+					sml.Width(sml.Fill), sml.Height(sml.Fill),
+					sml.Align(sml.Center), sml.Justify(sml.Center), sml.Gap(10),
+					sml.Background(sml.RGB(247, 248, 252)),
+				)).Children(func() {
+					ui.Text("中文显示测试").Style(sml.Of(sml.FontSize(34), sml.FontWeight(sml.Bold)))
+					ui.Text("Windows XP · 32 位 · 原生窗口").Style(sml.Of(sml.FontSize(16), sml.TextColor(sml.Palette.TextMuted)))
+					ui.Text("宋体字形由 mygo 文本引擎解析 simsun.ttc 并光栅化").Style(sml.Of(sml.FontSize(14)))
+					ui.Text("The quick brown fox 与中文混排，标点，符号：，。！？").Style(sml.Of(sml.FontSize(14)))
+					ui.Text("一二三四五六七八九十 · ＡＢＣ · ①②③").Style(sml.Of(sml.FontSize(14), sml.TextColor(sml.Palette.TextMuted)))
 				})
 			}),
 		})
