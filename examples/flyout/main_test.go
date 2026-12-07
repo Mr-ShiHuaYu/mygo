@@ -9,7 +9,8 @@ import (
 // The list of colors chooses with the keys and the pointer, and the note's
 // input takes the focus as the editor opens.
 func TestFlyouts(t *testing.T) {
-	a := newApp()
+	// No window: the test draws the views alone, and opens no flyout.
+	a := newApp(nil)
 	main := ui.NewTester(a.view, 300, 240)
 	list := ui.NewTester(a.listView, 180, float32(len(colors)*28+12))
 	list.Key(0, ui.KeyDown)

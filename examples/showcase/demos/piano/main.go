@@ -374,3 +374,4 @@ func (p *piano) draw(pt *ui.Painter, r ui.Rect) {
 		}
 	}
 }
+

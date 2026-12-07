@@ -331,3 +331,4 @@ func todos(b *editor.Buffer) []editor.Diagnostic {
 	}
 	return out
 }
+

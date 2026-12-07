@@ -6,6 +6,7 @@
 package loading
 
 import (
+
 	"github.com/egoist/mygo/plugins/loading"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -75,3 +76,4 @@ func (g *gallery) view() {
 		})
 	})
 }
+

@@ -31,6 +31,7 @@ type app struct {
 
 func newApp() *app { return &app{paused: ui.NewSignal(false), reverse: ui.NewSignal(false)} }
 
+
 var (
 	page      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(18), s.Padding(24))
 	cardStyle = s.Of(s.Width(300), s.Padding(22), s.Gap(10), s.Radius(16), s.Background(s.Palette.Surface))

@@ -233,3 +233,4 @@ func (a *app) pane(vibrant ui.Reader[bool], bar ui.Reader[ui.TitleBar]) {
 		})
 	})
 }
+

@@ -165,3 +165,4 @@ func (s *waveform) draw(p *ui.Painter, r ui.Rect, now time.Time) {
 		p.StrokePolyline(s.points[k], 2, colors[k])
 	}
 }
+

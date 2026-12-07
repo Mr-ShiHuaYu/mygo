@@ -5,6 +5,6 @@ import (
 )
 
 // Show returns the example's view.
-func Show() func() {
+func Show(win *mygo.Window) func() {
 	return newApp(string(mygo.VibrancySidebar)).view
 }

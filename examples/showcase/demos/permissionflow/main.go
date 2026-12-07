@@ -11,6 +11,7 @@
 package permissionflow
 
 import (
+
 	"github.com/egoist/mygo/plugins/permissionflow"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -117,3 +118,4 @@ func (m *model) refresh() {
 		r.state.Update(func(s rowState) rowState { s.status, s.err = status, err; return s })
 	}
 }
+

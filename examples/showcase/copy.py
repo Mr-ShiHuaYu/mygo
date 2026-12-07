@@ -93,7 +93,7 @@ def show_func(pkg: str, ctor: str) -> str:
     # frames it needs, and the state lives as long as the window shows it.
     return (
         f"\n// Show returns the example's view.\n"
-        f"func Show() func() {{\n"
+        f"func Show(win *mygo.Window) func() {{\n"
         f"\treturn {ctor}.view\n}}\n"
     )
 
@@ -138,33 +138,9 @@ HANDWRITTEN = {
     # gallery is its own window: a router, a sidebar and thirteen pages. It
     # shows whole, with its sidebar, so that a page picked there opens.
     "gallery": ("nil", "galleryview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    "counter-native": ("nil", "plainview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    "sf-symbols": ("newGallery(sfsymbols.Names())", None),
-    "text-buffer": ("nil", "textbuffer"),
-    "wind": ("newApp(rand.Uint32())", None),
-    "counter-native": ("nil", "plainview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    "counter-native": ("nil", "plainview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
-    # gallery is its own window: a router, a sidebar and thirteen pages. It
-    # shows whole, with its sidebar, so that a page picked there opens.
-    "gallery": ("nil", "galleryview"),
+    # flyout opens windows owned by the one it draws in, so the example keeps
+    # that window: the showcase hands it over.
+    "flyout": ("newApp(win)", None),
 }
 
 
@@ -188,7 +164,7 @@ import (
 // Show returns the example's view, with the modules its main loads: a
 // language analyzer, an animation for the map's hues, and the map itself,
 // each kept only where the platform has one.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \ta := &app{{
 \t\ttext:   ui.NewSignal("Bonjour tout le monde. Comment allez-vous ?"),
 \t\tcenter: ui.NewSignal(places.Place{{}}),
@@ -220,7 +196,7 @@ import (
 // Show returns the example's view, listing the permissions this system
 // keeps for apps: none on a system that has no notion of them, which the
 // view says.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tm := &model{{}}
 \tfor _, p := range permissionflow.All() {{
 \t\tif _, err := permissionflow.Check(p); !errors.Is(err, errors.ErrUnsupported) {{
@@ -268,7 +244,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -284,7 +260,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -294,8 +270,10 @@ func Show() func() {{
     if kind == "plainview":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view: the counter its main hands the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn counter
 }}
 """
@@ -308,7 +286,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -324,7 +302,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -334,17 +312,21 @@ func Show() func() {{
     if kind == "plainview":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view: the counter its main hands the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn counter
 }}
 """
     if kind == "textbuffer":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view over a buffer of 100000 lines: what its
 // main opens, without the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn view(newState(100000))
 }}
 """
@@ -357,7 +339,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -373,7 +355,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -383,8 +365,10 @@ func Show() func() {{
     if kind == "plainview":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view: the counter its main hands the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn counter
 }}
 """
@@ -397,7 +381,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -413,7 +397,7 @@ import "github.com/egoist/mygo"
 // sidebar of pages, its toolbar and the history of the pages visited. It
 // shows whole rather than a page alone, since the pages are what its
 // sidebar offers.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \tg := newGallery(pagePath("Controls"))
 \t// The languages its Languages page offers, as its main sets them.
 \tmygo.App.SetLanguages(galleryLanguages...)
@@ -423,17 +407,21 @@ func Show() func() {{
     if kind == "plainview":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view: the counter its main hands the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn counter
 }}
 """
     if kind == "textbuffer":
         return f"""package {pkg}
 
+import "github.com/egoist/mygo"
+
 // Show returns the example's view over a buffer of 100000 lines: what its
 // main opens, without the window.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \treturn view(newState(100000))
 }}
 """
@@ -447,7 +435,7 @@ import "github.com/egoist/mygo/ui"
 // for, so this shows the left one. The sample files main writes to a
 // temporary directory stay with main; what the pane carries here is the text
 // it makes, which needs none.
-func Show() func() {{
+func Show(win *mygo.Window) func() {{
 \ta := &demo{{nextID: 2}}
 \tp := &pane{{
 \t\tname:   "拖放",
@@ -540,8 +528,19 @@ def main() -> int:
                 shutil.copy2(f, target)
         # The window's way in: a Show that returns the example's view.
         if kind:
-            (dest / "showcase.go").write_text(
-                handwritten_show(d.name, pkg, ctor, kind), encoding="utf-8")
+            text = handwritten_show(d.name, pkg, ctor, kind)
+            # Every Show takes the window now, so every one imports mygo: a
+            # single-import file takes a block instead.
+            if '"github.com/egoist/mygo"' not in text:
+                if 'import (' in text:
+                    text = text.replace(
+                        'import (', 'import (\n\t"github.com/egoist/mygo"', 1)
+                else:
+                    text = re.sub(
+                        r'^import "([^"]+)"$',
+                        lambda m: 'import (\n\t"github.com/egoist/mygo"\n\t"' + m.group(1) + '"\n)',
+                        text, count=1, flags=re.M)
+            (dest / "showcase.go").write_text(text, encoding="utf-8")
         else:
             body = show_func(pkg, ctor)
             # The constructor may name packages main imported; Show has to

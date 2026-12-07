@@ -153,3 +153,4 @@ func (d *demo) view() {
 		ui.Text(d.status)
 	})
 }
+

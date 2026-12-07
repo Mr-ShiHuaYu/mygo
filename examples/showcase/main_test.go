@@ -13,7 +13,10 @@ import (
 func TestEveryDemoDraws(t *testing.T) {
 	for _, d := range demos {
 		t.Run(d.name, func(t *testing.T) {
-			view := d.show()
+			// No window: the examples that need one, as a flyout's
+			// parent, only reach for it as a flyout opens, which a draw
+			// does not.
+			view := d.show(nil)
 			if view == nil {
 				t.Fatal("show returned no view")
 			}
@@ -30,7 +33,10 @@ func TestEveryDemoDraws(t *testing.T) {
 func TestEveryDemoClicks(t *testing.T) {
 	for _, d := range demos {
 		t.Run(d.name, func(t *testing.T) {
-			view := d.show()
+			// No window: the examples that need one, as a flyout's
+			// parent, only reach for it as a flyout opens, which a draw
+			// does not.
+			view := d.show(nil)
 			tt := ui.NewTester(view, 900, 600)
 			tt.Frame()
 			// The clicks land on the elements the last frame built, one per

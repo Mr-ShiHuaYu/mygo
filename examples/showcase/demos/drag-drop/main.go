@@ -138,3 +138,4 @@ func (p *pane) receive(drop transfer.Drop) {
 	}
 	log.Printf("%s: %s (effect %d)", p.name, p.status.Peek(), drop.Operation)
 }
+

@@ -294,3 +294,4 @@ func (g *farm) drawHUD(p *ui.Painter, r ui.Rect) {
 	p.Fill(ui.Rect{X: r.X + (r.W-tw)/2 - 10, Y: r.Y + r.H - 30, W: tw + 20, H: th + 10}, panel, (th+10)/2)
 	p.Text(label, r.X+(r.W-tw)/2, r.Y+r.H-25, muted)
 }
+

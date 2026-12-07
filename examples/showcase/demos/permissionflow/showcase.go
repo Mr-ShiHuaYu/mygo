@@ -11,7 +11,7 @@ import (
 // Show returns the example's view, listing the permissions this system
 // keeps for apps: none on a system that has no notion of them, which the
 // view says.
-func Show() func() {
+func Show(win *mygo.Window) func() {
 	m := &model{}
 	for _, p := range permissionflow.All() {
 		if _, err := permissionflow.Check(p); !errors.Is(err, errors.ErrUnsupported) {

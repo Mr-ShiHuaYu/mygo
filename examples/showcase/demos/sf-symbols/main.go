@@ -129,3 +129,4 @@ func (g *gallery) view() {
 		}).CellSize(132, 100).Style(grid)
 	})
 }
+

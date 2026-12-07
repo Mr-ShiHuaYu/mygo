@@ -40,8 +40,10 @@ type app struct {
 	flyout func(mygo.FlyoutOptions) *mygo.Window
 }
 
-func newApp() *app {
-	return &app{color: ui.NewSignal(0), hover: ui.NewSignal(0), note: ui.NewSignal(""), flyout: mygo.NewFlyout}
+// newApp makes the app, with the window its flyouts are owned by: a flyout
+// is a window that its parent places, so the window comes first.
+func newApp(win *mygo.Window) *app {
+	return &app{win: win, color: ui.NewSignal(0), hover: ui.NewSignal(0), note: ui.NewSignal(""), flyout: mygo.NewFlyout}
 }
 
 var (
@@ -225,14 +227,16 @@ func anchor(r ui.Rect) mygo.Rectangle {
 }
 
 func main() {
-	a := newApp()
+	var a *app
 	mygo.App.WhenReady(func() {
-		a.win = mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:   "Flyout",
 			Width:   300,
 			Height:  240,
-			Content: ui.View(a.view),
+			Content: ui.View(func() { a.view() }),
 		})
+		// The app comes after the window, whose flyouts it opens.
+		a = newApp(win)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

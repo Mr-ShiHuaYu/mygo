@@ -154,3 +154,4 @@ func trayIcon() []byte {
 	_ = png.Encode(&b, img)
 	return b.Bytes()
 }
+

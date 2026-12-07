@@ -1,6 +1,7 @@
 package nativemodule
 
 import (
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/examples/showcase/demos/native-module/modules/language"
 	"github.com/egoist/mygo/examples/showcase/demos/native-module/modules/motion"
 	"github.com/egoist/mygo/examples/showcase/demos/native-module/modules/places"
@@ -11,7 +12,7 @@ import (
 // Show returns the example's view, with the modules its main loads: a
 // language analyzer, an animation for the map's hues, and the map itself,
 // each kept only where the platform has one.
-func Show() func() {
+func Show(win *mygo.Window) func() {
 	a := &app{
 		text:   ui.NewSignal("Bonjour tout le monde. Comment allez-vous ?"),
 		center: ui.NewSignal(places.Place{}),

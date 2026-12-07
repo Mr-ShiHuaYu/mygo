@@ -59,7 +59,7 @@ type demo struct {
 	desc  string
 	// show returns the example's view, which the window calls on the frames
 	// it draws.
-	show func() func()
+	show func(win *mygo.Window) func()
 	// ownChrome tells that the example brings its own sidebar, as the
 	// gallery does, so that the window does not stack another beside it.
 	ownChrome bool
@@ -118,6 +118,9 @@ type showcase struct {
 	open   *ui.Signal[bool]
 	// back puts the window's sidebar back after a page that hid it.
 	back *ui.Signal[bool]
+	// win is the window the examples draw in, which one that opens a flyout
+	// needs: a flyout is owned by the window it comes from.
+	win *mygo.Window
 }
 
 // view draws the whole window: the examples at the left, the chosen one and
@@ -177,7 +180,7 @@ func (s *showcase) page() {
 			ui.Divider()
 			// The example draws in what is left, replaced whole when another
 			// is chosen.
-			ui.Box().Style(body).Children(demos[i].show())
+			ui.Box().Style(body).Children(demos[i].show(s.win))
 			ui.Show(s.open, func() {
 				ui.Divider()
 				ui.Box().Style(source).Children(func() {
@@ -237,7 +240,7 @@ func main() {
 			open:   ui.NewSignal(false),
 			back:   ui.NewSignal(false),
 		}
-		mygo.NewWindow(mygo.WindowOptions{
+		s.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:   "MyGo 示例集",
 			Width:   1100,
 			Height:  720,

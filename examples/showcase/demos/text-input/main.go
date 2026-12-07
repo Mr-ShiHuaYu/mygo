@@ -260,3 +260,4 @@ func (f *field) draw(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X + pad + x, Y: r.Y + pad + y, W: 1.5, H: h}, t.Accent, 0)
 	}
 }
+

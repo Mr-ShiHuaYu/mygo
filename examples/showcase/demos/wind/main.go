@@ -19,6 +19,9 @@
 // fades out, to come back at the next move.
 package wind
 
-import ()
+import (
+
+)
 
 const windowW, windowH = 1100, 720
+

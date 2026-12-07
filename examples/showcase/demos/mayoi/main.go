@@ -557,3 +557,4 @@ func (g *mayoi) drawOver(p *ui.Painter, r ui.Rect) {
 		center(p, cx, cy+52, span{text: "Click or press Space to go on", size: 17, weight: 700, color: gold})
 	}
 }
+

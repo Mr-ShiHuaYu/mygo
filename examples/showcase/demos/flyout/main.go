@@ -39,8 +39,10 @@ type app struct {
 	flyout func(mygo.FlyoutOptions) *mygo.Window
 }
 
-func newApp() *app {
-	return &app{color: ui.NewSignal(0), hover: ui.NewSignal(0), note: ui.NewSignal(""), flyout: mygo.NewFlyout}
+// newApp makes the app, with the window its flyouts are owned by: a flyout
+// is a window that its parent places, so the window comes first.
+func newApp(win *mygo.Window) *app {
+	return &app{win: win, color: ui.NewSignal(0), hover: ui.NewSignal(0), note: ui.NewSignal(""), flyout: mygo.NewFlyout}
 }
 
 var (
@@ -222,3 +224,4 @@ func panel() ui.Element { return ui.Column().BaseStyle(panelStyle()) }
 func anchor(r ui.Rect) mygo.Rectangle {
 	return mygo.Rectangle{X: int(r.X), Y: int(r.Y), Width: int(r.W), Height: int(r.H)}
 }
+

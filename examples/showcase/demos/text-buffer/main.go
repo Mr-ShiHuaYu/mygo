@@ -46,3 +46,4 @@ func view(st *editor.State) func() {
 func newState(lines int) *editor.State {
 	return &editor.State{Buffer: editor.NewBuffer(document(lines)), SoftWrap: true, LineNumbers: editor.LineNumbersOff}
 }
+

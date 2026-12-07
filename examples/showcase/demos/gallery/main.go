@@ -557,3 +557,4 @@ func (g *gallery) live() {
 		})
 	}
 }
+

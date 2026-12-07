@@ -191,3 +191,4 @@ var replies = []string{
 	"Sure. The area of a circle is $$A = \\pi r^2$$ and its circumference $$C = 2\\pi r$$.\n\n" +
 		"- [x] Measure the radius\n- [x] Square it\n- [ ] Multiply by π\n\nThat's all there is to it~ unless you need ~~approximations~~ the exact value, which `math.Pi` gives to 15 digits.",
 }
+

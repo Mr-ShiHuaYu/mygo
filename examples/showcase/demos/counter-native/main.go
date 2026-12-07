@@ -5,6 +5,7 @@
 package counternative
 
 import (
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -35,3 +36,4 @@ func counter() {
 		ui.Text("↑ and ↓ count too").Style(muted)
 	})
 }
+
