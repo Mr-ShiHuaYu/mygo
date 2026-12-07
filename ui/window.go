@@ -17,6 +17,9 @@ import (
 // mygo.WindowOptions.Content. Make it with View.
 type Content struct {
 	view func()
+	// software says the content draws in memory rather than on a GPU: a
+	// build without a GPU renderer, as Windows XP is.
+	software bool
 }
 
 // View returns the content of a window made by view, for
@@ -27,7 +30,7 @@ type Content struct {
 // view runs once per window, on the main thread, as the window opens: what
 // it makes lasts as long as the window, and changes as the signals it
 // binds do.
-func View(view func()) *Content { return &Content{view: view} }
+func View(view func()) *Content { return &Content{view: view, software: !gpuAvailable()} }
 
 // RegisterFont adds a TrueType or OpenType font, or collection, that text
 // can use as s.Font family. An empty family keeps the font's own name.
@@ -887,3 +890,8 @@ func (h *windowHost) framePath() string {
 	}
 	return "drawn on the GPU"
 }
+
+// Software reports whether the content draws its frames in memory rather
+// than on a GPU, which a backend needs to know: a window without a
+// redirection bitmap has nothing to show of such a frame.
+func (v *Content) Software() bool { return v != nil && v.software }

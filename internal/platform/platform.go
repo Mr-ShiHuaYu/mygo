@@ -574,6 +574,12 @@ type WindowOptions struct {
 	// itself fills, instead of a webview: Window.Surface returns it, the
 	// webview methods do nothing and the webview options are ignored.
 	Surface bool
+	// SoftwareSurface says the content of the Surface draws in memory rather
+	// than on the GPU (ui draws so where no GPU renderer is there, as on
+	// Windows XP). The window keeps its redirection bitmap then, which GDI
+	// presents frames through: DirectComposition draws a Surface without
+	// one, and has nothing to show of a frame drawn in memory.
+	SoftwareSurface bool
 	// OwnScene opens the window as a window of the system's own, on iPad.
 	OwnScene bool
 }

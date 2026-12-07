@@ -3,13 +3,8 @@ package ui
 import (
 	"bytes"
 	"flag"
-	"fmt"
-	"go/format"
 	"os"
-	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/internal/styleattr"
 )
 
 var update = flag.Bool("update", false, "write generated files again")

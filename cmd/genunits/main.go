@@ -13,13 +13,20 @@ package main
 import (
 	"log"
 	"os"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 )
 
 func main() {
-	if err := os.WriteFile("internal/styleattr/units.go", ui.StyleUnitsSource(), 0o644); err != nil {
+	// A 32-bit build's table goes with its own file: the two are compiled
+	// side by side, a build tag picking one.
+	path := "internal/styleattr/units.go"
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		path = "internal/styleattr/units_386.go"
+	}
+	if err := os.WriteFile(path, ui.StyleUnitsSource(), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	log.Print("wrote internal/styleattr/units.go")
+	log.Print("wrote " + path)
 }

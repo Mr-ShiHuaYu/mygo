@@ -597,28 +597,25 @@ var stateUnits = [MaskWords]uint64{0x0, 0xc000000000000000, 0xdff}
 // Mem is a resolved style's memory: as large, with pointers where it
 // has them, so that a style package ui will read is made with them.
 type Mem struct {
-	_ [14]uint64
+	_ [14]uintptr
 	_ unsafe.Pointer
 	_ unsafe.Pointer
-	_ [16]uint64
-	_ unsafe.Pointer
-	_ unsafe.Pointer
-	_ unsafe.Pointer
-	_ unsafe.Pointer
-	_ [4]uint64
-	_ unsafe.Pointer
-	_ [13]uint64
-	_ unsafe.Pointer
-	_ [1]uint64
-	_ unsafe.Pointer
-	_ [18]uint64
-	_ unsafe.Pointer
-	_ [2]uint64
-	_ unsafe.Pointer
-	_ [6]uint64
+	_ [16]uintptr
 	_ unsafe.Pointer
 	_ unsafe.Pointer
 	_ unsafe.Pointer
+	_ unsafe.Pointer
+	_ [4]uintptr
+	_ unsafe.Pointer
+	_ [13]uintptr
+	_ unsafe.Pointer
+	_ [1]uintptr
+	_ unsafe.Pointer
+	_ [18]uintptr
+	_ unsafe.Pointer
+	_ [2]uintptr
+	_ unsafe.Pointer
+	_ [6]uintptr
 	_ unsafe.Pointer
 	_ unsafe.Pointer
 	_ unsafe.Pointer
@@ -631,5 +628,8 @@ type Mem struct {
 	_ unsafe.Pointer
 	_ unsafe.Pointer
 	_ unsafe.Pointer
-	_ [3]uint64
+	_ unsafe.Pointer
+	_ unsafe.Pointer
+	_ unsafe.Pointer
+	_ [3]uintptr
 }

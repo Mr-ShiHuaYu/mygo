@@ -162,7 +162,10 @@ func TestStyleTableInternEqual(t *testing.T) {
 	fields.Hover = wantS.Hover
 	fields.set = wantS.set // what the attributes mark set
 	garbage := wantS
-	w := garbage.words()
+	// The words into an array of the test's own: wordsInto writes the
+	// caller's where the build cannot read them in place.
+	var garbageWords [styleWords]uint64
+	w := garbage.wordsInto(&garbageWords)
 	for _, p := range styleLayout.pads {
 		w[p.i] |= ^p.keep // what a copy made field by field may leave
 	}

@@ -327,6 +327,16 @@ func initialWindowBounds(o *platform.WindowOptions, s dipSpace) rect {
 // to show without a redirection bitmap; make it only when they need it.
 func (w *window) needsNoRedirect(compose func() *composition) bool {
 	o := w.opts
+	// A frame drawn in memory goes through GDI, which a window without a
+	// redirection bitmap has nothing to show of: DirectComposition draws
+	// such a window, and only a GPU renderer gives it frames. A build
+	// without one, as Windows XP is, keeps the bitmap.
+	if o.SoftwareSurface {
+		if o.Flyout != nil || o.Transparent && o.Surface {
+			return false
+		}
+		return !o.Surface && o.Transparent || o.Vibrancy != "" && systemBackdrops() && !w.hiddenTitleBar && !o.Surface
+	}
 	if o.Flyout != nil || o.Transparent && o.Surface {
 		return compose() != nil
 	}
