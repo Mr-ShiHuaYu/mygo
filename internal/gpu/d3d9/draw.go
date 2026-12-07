@@ -54,7 +54,8 @@ func (v *verts) write(q int, in *gpu.Instance) {
 		// The corner, inside the rectangle the instance gives.
 		f[0] = in.Rect[0] + quad[c*2]*in.Rect[2]
 		f[1] = in.Rect[1] + quad[c*2+1]*in.Rect[3]
-		f[2] = 0
+		// The kind rides in the position's z.
+		f[2] = in.Params[0]
 		// rect, radii, color and the texture rectangle, each as four floats.
 		copy(f[3:7], in.Rect[:])
 		copy(f[7:11], in.Radii[:])

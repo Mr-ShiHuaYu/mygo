@@ -74,6 +74,11 @@ const (
 	devEndScene                        = 42
 	devClear                           = 43
 	devSetTransform                    = 44
+
+	// The transforms SetTransform takes.
+	d3dTSView       = 2
+	d3dTSProjection = 3
+	d3dTSWorld      = 256
 	devGetTransform                    = 45
 	devMultiplyTransform               = 46
 	devSetViewport                     = 47

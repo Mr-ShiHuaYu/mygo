@@ -64,6 +64,13 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 	com(r.dev, devSetVertexShader, r.shaders.vs)
 	com(r.dev, devSetPixelShader, r.shaders.ps)
 	com(r.dev, devSetFVF, fvf)
+	// The vertex shader writes clip space itself, so the fixed function
+	// matrices that would transform it again are the identity: Direct3D 9's
+	// own default projection is not, and would scale the frame away.
+	identity := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	com(r.dev, devSetTransform, d3dTSWorld, uintptr(unsafe.Pointer(&identity[0])))
+	com(r.dev, devSetTransform, d3dTSView, uintptr(unsafe.Pointer(&identity[0])))
+	com(r.dev, devSetTransform, d3dTSProjection, uintptr(unsafe.Pointer(&identity[0])))
 	// The viewport is the shader's only constant, in register c0.
 	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
 	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
@@ -100,9 +107,14 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 		r.setScissor(bt.Scissor)
 		// A triangle strip joins its last triangle to the next quad's
 		// first, so each instance's four vertices are a draw of their own.
+		// Each quad is drawn from its own offset in the stream rather than
+		// from a vertex index: a driver of the era ignores the index when
+		// the stream's vertex shader is set, and a batch would draw its
+		// first quad over and over.
 		for k := 0; k < bt.Count; k++ {
-			first := uintptr((bt.Start + k) * 4)
-			if hr := com(r.dev, devDrawPrimitive, d3dPTTriangleStrip, first, 2); failed(hr) {
+			off := uintptr((bt.Start + k) * 4 * vertStride)
+			com(r.dev, devSetStreamSource, 0, r.vertexVB, off, vertStride)
+			if hr := com(r.dev, devDrawPrimitive, d3dPTTriangleStrip, 0, 2); failed(hr) {
 				return hresultError("DrawPrimitive", hr)
 			}
 		}
@@ -165,8 +177,7 @@ func (r *Renderer) Render(s *scene.Scene) error {
 		return errorNoDevice
 	}
 	if r.w != s.Width || r.h != s.Height {
-		r.w, r.h = s.Width, s.Height
-		r.setViewport()
+		r.resize(s.Width, s.Height)
 	}
 	// The atlases the glyphs come from, uploaded before the frame draws
 	// them, and the textures of the images it shows.

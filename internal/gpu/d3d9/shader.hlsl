@@ -3,19 +3,23 @@
 // VMware's adapter gives no vertex declaration: CreateVertexDeclaration
 // fails there, and a vertex shader takes its input from a fixed function
 // vertex format (FVF) instead. An FVF holds eight texture coordinate pairs,
-// so a vertex carries sixteen floats besides its position, packed here into
-// the four float4s that describe the shape.
+// which is the sixteen floats of rect, radii, color and the texture
+// rectangle. The kind a shape is rides in the position's z, which a vertex
+// of this renderer has no other use for.
 //
-// It is shader.hlsl of package d3d11 lowered to Shader Model 3.0: the
-// instance constants come in per vertex, glyphs sample their atlas through
-// the same texture the images do, and the pixel shader instructions 3.0
-// lacks are done with what it has.
+// It is shader.hlsl of package d3d11 lowered to Shader Model 3.0.
 
 float2 gViewport : register(c0);
 
-// The atlas a glyph or an image is sampled from: coverage masks in its
-// alpha, colored glyphs and images premultiplied.
+// The atlas a glyph samples its coverage from: one byte a texel in its
+// alpha.
 sampler2D gAtlas : register(s0);
+
+// The kinds a shape can be, as gpu.Instance.Params.x says.
+#define KIND_FILL    0.0
+#define KIND_GLYPH   2.0
+#define KIND_COLOR   3.0
+#define KIND_IMAGE   4.0
 
 struct VSOut {
 	float4 pos    : POSITION;
@@ -23,12 +27,12 @@ struct VSOut {
 	float4 rect   : TEXCOORD1;
 	float4 radii  : TEXCOORD2;
 	float4 color  : TEXCOORD3;
-	float4 params : TEXCOORD4;  // kind, dashed or grayscale, sigma, opacity
-	float4 uv     : TEXCOORD5;  // the texture rectangle, normalized
+	float4 uv     : TEXCOORD4;  // the texture rectangle, normalized
+	float  kind   : TEXCOORD5;  // what the shape is
 };
 
-// vs places one vertex. The eight float2s carry rect, radii, color, params,
-// uv and the border color, in the order the stream lays them out.
+// vs places one vertex. The eight float2s carry rect, radii, color and the
+// texture rectangle, in the order the stream lays them out.
 VSOut vs(float3 pos : POSITION,
          float2 r01 : TEXCOORD0, float2 r23 : TEXCOORD1,
          float2 d01 : TEXCOORD2, float2 d23 : TEXCOORD3,
@@ -41,9 +45,9 @@ VSOut vs(float3 pos : POSITION,
 	o.radii = float4(d01, d23);
 	o.color = float4(c01, c23);
 	o.uv = float4(u01, u23);
-	// The kind is in the texture rectangle's z: a fill has none, and the
-	// shader tells them apart by whether the rectangle is empty.
-	o.params = float4(o.uv.z > 0 ? 2 : 0, 0, 0, 0);
+	// The kind rides in the position's z, which every vertex of a shape
+	// carries the same.
+	o.kind = pos.z;
 	return o;
 }
 
@@ -72,32 +76,20 @@ float rectCoverage(float2 p, float4 rect, float4 radii) {
 	return c.x * c.y;
 }
 
-// ps paints the shape. A fill is its area in its color; a glyph (kind 2 or
-// 3) samples its atlas where the atlas's alpha is the coverage; an image
-// (kind 4) samples the whole texture rectangle. Every color comes out
+// ps paints the shape: a fill in its color, a glyph from the atlas, both
 // premultiplied, as the blend state expects.
 float4 ps(VSOut i) : COLOR {
 	float a = rectCoverage(i.pt, i.rect, i.radii);
 	if (a <= 0)
 		discard;
-	float kind = i.params.x;
-	if (kind > 1.5) {
-		// A glyph or an image: sample where the vertex is, in texture
-		// coordinates.
-		float2 t = (i.pt - i.rect.xy) / i.rect.zw;
-		float2 uv = lerp(i.uv.xy, i.uv.zw, t);
-		float4 s = tex2D(gAtlas, uv);
-		if (kind < 3.5) {
-			// A coverage mask: its alpha is the coverage, the color the
-			// glyph's.
-			float4 c = i.color;
-			c.rgb *= c.a;
-			return c * s.a * a;
-		}
-		// An image, or a colored glyph: already premultiplied.
-		return s * a;
-	}
 	float4 c = i.color;
 	c.rgb *= c.a;
+	if (i.kind > KIND_GLYPH - 0.5 && i.kind < KIND_COLOR + 0.5) {
+		// A glyph of a coverage mask: its alpha is the coverage the text
+		// was rasterized with, sampled where the fragment is in the atlas.
+		float2 t = (i.pt - i.rect.xy) / i.rect.zw;
+		float2 uv = lerp(i.uv.xy, i.uv.zw, t);
+		return c * tex2D(gAtlas, uv).a * a;
+	}
 	return c * a;
 }

@@ -231,8 +231,8 @@ func main() {
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:   "Flyout",
-			Width:   300,
-			Height:  240,
+			Width:   900,
+			Height:  620,
 			Content: ui.View(func() { a.view() }),
 		})
 		// The app comes after the window, whose flyouts it opens.

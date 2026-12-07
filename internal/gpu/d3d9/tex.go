@@ -58,17 +58,26 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	}
 	var locked uintptr
 	var lockedPitch uint32
-	// IDirect3DTexture9::LockRect(level, *rect, *pData, flags); a nil rect
-	// is the whole level.
-	hr := com(t.tex, texLockRect, 0, 0, uintptr(unsafe.Pointer(&locked)), uintptr(unsafe.Pointer(&lockedPitch)), 0)
+	// IDirect3DTexture9::LockRect(level, *rect, *pData, flags). The rect is
+	// given whole: a managed texture's driver wants it, and a nil one left
+	// pData nil here.
+	whole := lockRect{Right: int32(t.w), Bottom: int32(t.h)}
+	hr := com(t.tex, texLockRect, 0, uintptr(unsafe.Pointer(&whole)),
+		uintptr(unsafe.Pointer(&locked)), uintptr(unsafe.Pointer(&lockedPitch)), 0)
 	if failed(hr) {
 		return hresultError("texture LockRect", hr)
+	}
+	if locked == 0 {
+		com(t.tex, texUnlockRect, 0)
+		return nil
 	}
 	row := t.w * 4
 	pitch := int(lockedPitch)
 	if pitch < row {
 		pitch = row
 	}
+	// The unlock comes after the rows are written, on every path.
+	defer com(t.tex, texUnlockRect, 0)
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(locked)), pitch*t.h)
 	if t.bpp == 4 {
 		row = t.w * 4
@@ -90,7 +99,6 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 			out[x*4+3] = a
 		}
 	}
-	com(t.tex, texUnlockRect, 0)
 	return nil
 }
 
@@ -184,3 +192,7 @@ func textureOf(t *texture) uintptr {
 	}
 	return t.tex
 }
+
+// lockRect is D3DLOCKED_RECT's sibling, a D3DRECT: the area of a surface
+// LockRect takes, or UnlockRect.
+type lockRect struct{ Left, Top, Right, Bottom int32 }

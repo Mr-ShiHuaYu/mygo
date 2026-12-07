@@ -246,7 +246,31 @@ func (r *Renderer) Resize(w, h int) {
 	if w <= 0 || h <= 0 || (w == r.w && h == r.h) {
 		return
 	}
+	r.resize(w, h)
+}
+
+// resize makes the back buffer w×h, as the window's client area is, and
+// sets the viewport over it: Direct3D 9's back buffer keeps the size it was
+// made with until the device is reset.
+func (r *Renderer) resize(w, h int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	r.w, r.h = w, h
+	pp := presentParams{
+		BackBufferWidth:  uint32(w),
+		BackBufferHeight: uint32(h),
+		BackBufferFormat: d3dFmtA8R8G8B8,
+		BackBufferCount:  1,
+		SwapEffect:       d3dSwapEffectDiscard,
+		DeviceWindow:     r.hwnd,
+		Windowed:         1,
+	}
+	// A reset drops everything the device made from the default pool; the
+	// ones this renderer keeps are managed, and survive it.
+	if hr := com(r.dev, devReset, uintptr(unsafe.Pointer(&pp)), 0); failed(hr) {
+		return
+	}
 	r.setViewport()
 }
 
