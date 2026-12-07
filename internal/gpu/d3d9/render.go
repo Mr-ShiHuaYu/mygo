@@ -1,0 +1,177 @@
+//go:build windows && 386
+
+package d3d9
+
+import (
+	"unsafe"
+
+	"github.com/egoist/mygo/internal/gpu"
+	"github.com/egoist/mygo/internal/scene"
+)
+
+// shaders are the vertex and pixel shader the renderer binds.
+type shaders struct {
+	vs, ps   uintptr
+	compiled bool
+}
+
+// init makes the shader objects from the byte code gen.go wrote.
+func (s *shaders) init(dev uintptr) error {
+	if s.compiled {
+		return nil
+	}
+	// The byte code is copied out of the package's array, and its address
+	// kept alive across the call: Direct3D reads it as the call runs.
+	vsCode := append([]byte(nil), vsFill...)
+	psCode := append([]byte(nil), psFill...)
+	hr := com(dev, devCreateVertexShader, uintptr(unsafe.Pointer(&vsCode[0])), uintptr(unsafe.Pointer(&s.vs)))
+	keepAlive(vsCode)
+	if failed(hr) {
+		return hresultError("CreateVertexShader", hr)
+	}
+	hr = com(dev, devCreatePixelShader, uintptr(unsafe.Pointer(&psCode[0])), uintptr(unsafe.Pointer(&s.ps)))
+	keepAlive(psCode)
+	if failed(hr) {
+		return hresultError("CreatePixelShader", hr)
+	}
+	s.compiled = true
+	return nil
+}
+
+// release frees the shader objects.
+func (s *shaders) release() {
+	if s.vs != 0 {
+		com(s.vs, d3dRelease)
+		s.vs = 0
+	}
+	if s.ps != 0 {
+		com(s.ps, d3dRelease)
+		s.ps = 0
+	}
+	s.compiled = false
+}
+
+// drawScene draws the instances of b, each batch within its scissor.
+func (r *Renderer) drawScene(b *gpu.Builder) error {
+	if err := r.ensureStream(); err != nil {
+		return err
+	}
+	if hr := com(r.dev, devBeginScene); failed(hr) {
+		return hresultError("BeginScene", hr)
+	}
+	defer com(r.dev, devEndScene)
+
+	com(r.dev, devSetVertexShader, r.shaders.vs)
+	com(r.dev, devSetPixelShader, r.shaders.ps)
+	com(r.dev, devSetFVF, fvf)
+	// The viewport is the shader's only constant, in register c0.
+	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
+	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
+	com(r.dev, devSetStreamSource, 0, r.vertexVB, 0, vertStride)
+
+	for i := range b.Batches {
+		bt := &b.Batches[i]
+		if bt.Count == 0 {
+			continue
+		}
+		r.setScissor(bt.Scissor)
+		// A triangle strip joins its last triangle to the next quad's
+		// first, so each instance's four vertices are a draw of their own.
+		for k := 0; k < bt.Count; k++ {
+			first := uintptr((bt.Start + k) * 4)
+			if hr := com(r.dev, devDrawPrimitive, d3dPTTriangleStrip, first, 2); failed(hr) {
+				return hresultError("DrawPrimitive", hr)
+			}
+		}
+	}
+	return nil
+}
+
+// setScissor cuts the frame to sc, in pixels.
+func (r *Renderer) setScissor(sc gpu.Scissor) {
+	if sc.Right <= sc.Left || sc.Bottom <= sc.Top {
+		sc = gpu.Scissor{Right: int32(r.w), Bottom: int32(r.h)}
+	}
+	rect := scissorRect{sc.Left, sc.Top, sc.Right, sc.Bottom}
+	com(r.dev, devSetScissorRect, uintptr(unsafe.Pointer(&rect)))
+}
+
+// ensureStream makes the vertex buffer the frame's vertices go to, growing
+// it as the frame needs.
+func (r *Renderer) ensureStream() error {
+	if r.vertexVB != 0 && r.vertexCap >= len(r.pending.buf)/vertStride {
+		return nil
+	}
+	if r.vertexVB != 0 {
+		com(r.vertexVB, d3dRelease)
+		r.vertexVB = 0
+	}
+	n := len(r.pending.buf) / vertStride
+	if n == 0 {
+		n = 4
+	}
+	capacity := max(n*3/2, 1024)
+	if hr := com(r.dev, devCreateVertexBuffer, uintptr(capacity*vertStride),
+		d3dUsageSoftwareProcessing|d3dUsageWriteOnly, 0, d3dPoolManaged,
+		uintptr(unsafe.Pointer(&r.vertexVB)), 0); failed(hr) {
+		r.vertexCap = 0
+		return hresultError("CreateVertexBuffer", hr)
+	}
+	r.vertexCap = capacity
+	return nil
+}
+
+// upload copies the frame's vertices into the vertex buffer.
+func (r *Renderer) upload() error {
+	if len(r.pending.buf) == 0 {
+		return nil
+	}
+	var locked uintptr
+	if hr := com(r.vertexVB, vbLock, 0, uintptr(len(r.pending.buf)),
+		uintptr(unsafe.Pointer(&locked)), 0); failed(hr) {
+		return hresultError("vertex buffer Lock", hr)
+	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(locked)), len(r.pending.buf)), r.pending.buf)
+	com(r.vertexVB, vbUnlock)
+	return nil
+}
+
+// Scene draws s, and presents it.
+func (r *Renderer) Scene(s *scene.Scene) error {
+	if r.dev == 0 {
+		return errorNoDevice
+	}
+	if r.w != s.Width || r.h != s.Height {
+		r.w, r.h = s.Width, s.Height
+		r.setViewport()
+	}
+	b := &gpu.Builder{}
+	built := b.Build(s, func(*scene.Image) uintptr { return 0 })
+	_ = built
+	if len(b.Instances) == 0 {
+		if err := r.Clear(s.Clear.Premul(1)); err != nil {
+			return err
+		}
+		return r.Present()
+	}
+	r.pending.reset(len(b.Instances))
+	for i := range b.Instances {
+		r.pending.write(i, &b.Instances[i])
+	}
+	if err := r.ensureStream(); err != nil {
+		return err
+	}
+	if err := r.upload(); err != nil {
+		return err
+	}
+	if err := r.Clear(s.Clear.Premul(1)); err != nil {
+		return err
+	}
+	if err := r.drawScene(b); err != nil {
+		return err
+	}
+	return r.Present()
+}
+
+// keepAlive keeps b where it is until the call that read it returns.
+func keepAlive(b []byte) { _ = b }

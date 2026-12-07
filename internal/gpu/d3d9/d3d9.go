@@ -24,7 +24,35 @@ import (
 func com(p uintptr, i int, args ...uintptr) uintptr {
 	vt := *(*uintptr)(unsafe.Pointer(p))
 	fn := *(*uintptr)(unsafe.Pointer(vt + uintptr(i)*4))
-	r, _, _ := syscall.SyscallN(fn, append([]uintptr{p}, args...)...)
+	return call(fn, p, args)
+}
+
+// call invokes fn with this and args, through the arity of syscall the
+// call needs: SyscallN varies the stack it sets up by the count it is
+// given, and on a 386 build a COM method's stdcall arguments must be
+// exactly the ones it takes.
+func call(fn, this uintptr, args []uintptr) uintptr {
+	switch len(args) {
+	case 0:
+		r, _, _ := syscall.Syscall(fn, 1, this, 0, 0)
+		return r
+	case 1:
+		r, _, _ := syscall.Syscall(fn, 2, this, args[0], 0)
+		return r
+	case 2:
+		r, _, _ := syscall.Syscall(fn, 3, this, args[0], args[1])
+		return r
+	case 3:
+		r, _, _ := syscall.Syscall6(fn, 4, this, args[0], args[1], args[2], 0, 0)
+		return r
+	case 4:
+		r, _, _ := syscall.Syscall6(fn, 5, this, args[0], args[1], args[2], args[3], 0)
+		return r
+	case 5:
+		r, _, _ := syscall.Syscall6(fn, 6, this, args[0], args[1], args[2], args[3], args[4])
+		return r
+	}
+	r, _, _ := syscall.SyscallN(fn, append([]uintptr{this}, args...)...)
 	return r
 }
 
@@ -92,8 +120,13 @@ type Renderer struct {
 	d3d  uintptr // IDirect3D9
 	dev  uintptr // IDirect3DDevice9
 	w, h int
-	// drawn tells that the device is between BeginScene and EndScene.
-	drawn bool
+	// vertexVB holds the frame's vertices, and vertexCap how many it
+	// holds; pending is the frame being laid out.
+	vertexVB  uintptr
+	vertexCap int
+	pending   verts
+	// shaders are the vertex and pixel shader.
+	shaders shaders
 }
 
 // New makes a renderer for hwnd, or fails where the system has no device
@@ -117,6 +150,10 @@ func New(hwnd uintptr) (*Renderer, error) {
 	r := &Renderer{hwnd: hwnd, d3d: obj, dev: dev}
 	r.setStaticState()
 	r.measure()
+	if err := r.shaders.init(dev); err != nil {
+		r.Release()
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -210,6 +247,11 @@ func (r *Renderer) Size() (int, int) { return r.w, r.h }
 // Release frees the device and what the renderer made. It is safe to call
 // more than once.
 func (r *Renderer) Release() {
+	if r.vertexVB != 0 {
+		com(r.vertexVB, d3dRelease)
+		r.vertexVB = 0
+	}
+	r.shaders.release()
 	if r.dev != 0 {
 		com(r.dev, d3dRelease)
 		r.dev = 0

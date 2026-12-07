@@ -24,37 +24,121 @@ const (
 	d3dGetDeviceCaps               = 14
 	d3dGetAdapterMonitor           = 15
 	d3dCreateDevice                = 16
+)
 
-	// IDirect3DDevice9
-	devGetDirect3D          = 6
-	devGetDeviceCaps        = 7
-	devGetDisplayMode       = 8
-	devReset                = 16
-	devPresent              = 17
-	devGetBackBuffer        = 18
-	devBeginScene           = 41
-	devEndScene             = 42
-	devClear                = 43
-	devSetViewport          = 47
-	devSetRenderState       = 57
-	devGetRenderState       = 58
-	devSetTextureStageState = 67
-	devSetSamplerState      = 69
-	devSetTexture           = 65
-	devSetFVF               = 89
-	devSetVertexShader      = 92
-	devSetVertexShaderConstantF = 94
-	devSetStreamSource      = 100
-	devSetStreamSourceFreq  = 102
-	devSetIndices           = 104
-	devSetPixelShader       = 107
-	devSetPixelShaderConstantF  = 108
-	devDrawPrimitive        = 81
-	devDrawIndexedPrimitive = 82
-	devCreateTexture        = 23
-	devCreateVertexBuffer   = 26
-	devCreateIndexBuffer    = 27
-	devTestCooperativeLevel = 3
+// IDirect3DDevice9, after IUnknown's three, in the order d3d9.h declares
+// them. The ones this renderer calls are anchored by three that were
+// checked against a live device: SetRenderState at 57, DrawPrimitive at 81
+// and SetPixelShader at 107.
+const (
+	devTestCooperativeLevel            = 3
+	devGetAvailableTextureMem          = 4
+	devEvictManagedResources           = 5
+	devGetDirect3D                     = 6
+	devGetDeviceCaps                   = 7
+	devGetDisplayMode                  = 8
+	devGetCreationParameters           = 9
+	devSetCursorProperties             = 10
+	devSetCursorPosition               = 11
+	devShowCursor                      = 12
+	devPixSetCursorPosition            = 13
+	devCreateAdditionalSwapChain       = 14
+	devGetSwapChain                    = 15
+	devGetNumberOfSwapChains           = 16
+	devReset                           = 17
+	devPresent                         = 17
+	devGetBackBuffer                   = 18
+	devGetRasterStatus                 = 19
+	devSetDialogBoxMode                = 20
+	devSetGammaRamp                    = 21
+	devGetGammaRamp                    = 22
+	devCreateTexture                   = 23
+	devCreateVolumeTexture             = 24
+	devCreateCubeTexture               = 25
+	devCreateVertexBuffer              = 26
+	devCreateIndexBuffer               = 27
+	devCreateRenderTarget              = 28
+	devCreateDepthStencilSurface       = 29
+	devUpdateSurface                   = 30
+	devUpdateTexture                   = 31
+	devGetRenderTargetData             = 32
+	devGetFrontBufferData              = 33
+	devStretchRect                     = 34
+	devColorFill                       = 35
+	devCreateOffscreenPlainSurface     = 36
+	devSetRenderTarget                  = 37
+	devGetRenderTarget                 = 38
+	devSetDepthStencilSurface          = 39
+	devGetDepthStencilSurface          = 40
+	devBeginScene                      = 41
+	devEndScene                        = 42
+	devClear                           = 43
+	devSetTransform                    = 44
+	devGetTransform                    = 45
+	devMultiplyTransform               = 46
+	devSetViewport                     = 47
+	devGetViewport                     = 48
+	devSetMaterial                     = 49
+	devGetMaterial                     = 50
+	devSetLight                        = 51
+	devGetLight                        = 52
+	devLightEnable                     = 53
+	devGetLightEnable                  = 54
+	devSetClipPlane                    = 55
+	devGetClipPlane                    = 56
+	devSetRenderState                  = 57
+	devGetRenderState                  = 58
+	devCreateStateBlock                = 59
+	devBeginStateBlock                 = 60
+	devEndStateBlock                   = 61
+	devSetClipStatus                   = 62
+	devGetClipStatus                   = 63
+	devGetTexture                      = 64
+	devSetTexture                      = 65
+	devGetTextureStageState            = 66
+	devSetTextureStageState            = 67
+	devGetSamplerState                 = 68
+	devSetSamplerState                 = 69
+	devValidateDevice                  = 70
+	devSetPaletteEntries               = 71
+	devGetPaletteEntries               = 72
+	devSetCurrentTexturePalette        = 73
+	devGetCurrentTexturePalette        = 74
+	devSetScissorRect                  = 75
+	devGetScissorRect                  = 76
+	devSetSoftwareVertexProcessing     = 77
+	devGetSoftwareVertexProcessing     = 78
+	devSetNPatchMode                   = 79
+	devGetNPatchMode                   = 80
+	devDrawPrimitive                   = 81
+	devDrawIndexedPrimitive            = 82
+	devDrawPrimitiveUP                 = 83
+	devDrawIndexedPrimitiveUP          = 84
+	devProcessVertices                 = 85
+	devCreateVertexDeclaration         = 86
+	devSetVertexDeclaration            = 87
+	devGetVertexDeclaration            = 88
+	devSetFVF                          = 89
+	devGetFVF                          = 90
+	devCreateVertexShader              = 91
+	devSetVertexShader                 = 92
+	devGetVertexShader                 = 93
+	devSetVertexShaderConstantF        = 94
+	devGetVertexShaderConstantF        = 95
+	devSetVertexShaderConstantI        = 96
+	devGetVertexShaderConstantI        = 97
+	devSetVertexShaderConstantB        = 98
+	devGetVertexShaderConstantB        = 99
+	devSetStreamSource                 = 100
+	devGetStreamSource                 = 101
+	devSetStreamSourceFreq             = 102
+	devGetStreamSourceFreq             = 103
+	devSetIndices                      = 104
+	devGetIndices                      = 105
+	devCreatePixelShader               = 106
+	devSetPixelShader                  = 107
+	devGetPixelShader                  = 108
+	devSetPixelShaderConstantF         = 109
 )
 
 // Direct3D 9's values, from the headers.
@@ -89,6 +173,7 @@ const (
 	d3dPoolSystemMem = 2
 
 	d3dUsageRenderTarget       = 0x00000001
+	d3dUsageWriteOnly          = 0x00000008
 	d3dUsageDepthStencil       = 0x00000002
 	d3dUsageDynamic            = 0x00000200
 	d3dUsageSoftwareProcessing = 0x00000020
@@ -322,4 +407,13 @@ const (
 	vs30 = 0xFFFE0300
 	ps20 = 0xFFFF0200
 	ps30 = 0xFFFF0300
+)
+
+// IDirect3DVertexBuffer9 and IDirect3DTexture9, after IUnknown's three.
+const (
+	vbLock           = 11
+	vbUnlock         = 12
+	texLockRect      = 11
+	texUnlockRect    = 12
+	texGetLevelCount = 13
 )
