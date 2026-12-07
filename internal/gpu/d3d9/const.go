@@ -415,10 +415,35 @@ const (
 )
 
 // IDirect3DVertexBuffer9 and IDirect3DTexture9, after IUnknown's three.
+//
+// A vertex buffer is a resource, whose eight methods come first, then its
+// own Lock and Unlock.
+//
+// A texture is a resource too, then a base texture, then a texture. The
+// indices are checked against a live device: index 3 answers the device the
+// texture was made by, index 10 answers D3DRTYPE_TEXTURE, and index 15
+// answers a filter type without writing an argument, which is what
+// GetAutoGenFilterType does.
 const (
-	vbLock           = 11
-	vbUnlock         = 12
-	texLockRect      = 11
-	texUnlockRect    = 12
-	texGetLevelCount = 13
+	vbLock   = 11
+	vbUnlock = 12
+
+	texGetDevice            = 3  // the eight of IDirect3DResource9
+	texSetPrivateData       = 4
+	texGetPrivateData       = 5
+	texFreePrivateData      = 6
+	texSetPriority          = 7
+	texGetPriority          = 8
+	texPreLoad              = 9
+	texGetType              = 10
+	texSetLOD               = 11 // the six of IDirect3DBaseTexture9
+	texGetLOD               = 12
+	texGetLevelCount        = 13
+	texSetAutoGenFilterType = 14
+	texGetAutoGenFilterType = 15
+	texGenerateMipSubLevels = 16
+	texGetLevelDesc         = 17 // and the four of IDirect3DTexture9
+	texLockRect             = 18
+	texUnlockRect           = 19
+	texAddDirtyRect         = 20
 )

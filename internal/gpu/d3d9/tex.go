@@ -56,49 +56,45 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	if t == nil || t.tex == 0 || len(pix) == 0 {
 		return nil
 	}
-	var locked uintptr
-	var lockedPitch uint32
-	// IDirect3DTexture9::LockRect(level, *rect, *pData, flags). The rect is
-	// given whole: a managed texture's driver wants it, and a nil one left
-	// pData nil here.
-	whole := lockRect{Right: int32(t.w), Bottom: int32(t.h)}
-	hr := com(t.tex, texLockRect, 0, uintptr(unsafe.Pointer(&whole)),
-		uintptr(unsafe.Pointer(&locked)), uintptr(unsafe.Pointer(&lockedPitch)), 0)
+	// IDirect3DTexture9::LockRect(Level, *D3DLOCKED_RECT, *RECT, Flags),
+	// with a null rect for the whole level. The lock's structure is
+	// {Bits, Pitch} as this driver fills it (see lockedRect).
+	var lr lockedRect
+	hr := com(t.tex, texLockRect, 0, uintptr(unsafe.Pointer(&lr)), 0, 0)
 	if failed(hr) {
 		return hresultError("texture LockRect", hr)
 	}
-	if locked == 0 {
+	if lr.Bits == 0 {
 		com(t.tex, texUnlockRect, 0)
-		return nil
+		return fmt.Errorf("d3d9: LockRect gave no memory for a %dx%d texture", t.w, t.h)
 	}
+	pitch := int(lr.Pitch)
 	row := t.w * 4
-	pitch := int(lockedPitch)
 	if pitch < row {
 		pitch = row
 	}
-	// The unlock comes after the rows are written, on every path.
-	defer com(t.tex, texUnlockRect, 0)
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(locked)), pitch*t.h)
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(lr.Bits)), pitch*t.h)
 	if t.bpp == 4 {
-		row = t.w * 4
 		for y := 0; y < t.h; y++ {
 			copy(dst[y*pitch:y*pitch+row], pix[y*row:(y+1)*row])
 		}
-		return nil
-	}
-	// A coverage mask: each byte becomes a white texel whose alpha is the
-	// coverage, which is what the shader reads.
-	for y := 0; y < t.h; y++ {
-		out := dst[y*pitch : y*pitch+t.w*4]
-		in := pix[y*t.w : (y+1)*t.w]
-		for x := 0; x < t.w; x++ {
-			a := in[x]
-			out[x*4+0] = a
-			out[x*4+1] = a
-			out[x*4+2] = a
-			out[x*4+3] = a
+	} else {
+		// A coverage mask goes up as A8R8G8B8 too, its coverage in the
+		// alpha of a white texel: A8 is a format the drivers of the era
+		// refuse.
+		for y := 0; y < t.h; y++ {
+			out := dst[y*pitch : y*pitch+t.w*4]
+			in := pix[y*t.w : (y+1)*t.w]
+			for x := 0; x < t.w; x++ {
+				a := in[x]
+				out[x*4+0] = a
+				out[x*4+1] = a
+				out[x*4+2] = a
+				out[x*4+3] = a
+			}
 		}
 	}
+	com(t.tex, texUnlockRect, 0)
 	return nil
 }
 
@@ -193,6 +189,16 @@ func textureOf(t *texture) uintptr {
 	return t.tex
 }
 
-// lockRect is D3DLOCKED_RECT's sibling, a D3DRECT: the area of a surface
-// LockRect takes, or UnlockRect.
+// lockRect is a RECT: the area of a texture LockRect takes, or UnlockRect.
 type lockRect struct{ Left, Top, Right, Bottom int32 }
+
+// lockedRect is D3DLOCKED_RECT as this driver fills it: the memory a level
+// locks into, then the pitch of its rows.
+//
+// The header writes it the other way round, pitch first. What this driver
+// wrote at a pitch's offset was 0x1c95c0, a pointer, and nothing after it:
+// the order here is the one it uses.
+type lockedRect struct {
+	Bits  uintptr
+	Pitch int32
+}
