@@ -10,8 +10,8 @@ import (
 
 // vertStride is one vertex of the stream: the corner at the frame's
 // position, then the shape's fields as eight float2s, which is all a fixed
-// function vertex format holds. The shape is laid out for the shader as
-// rect, radii, color and params, each pair of float2s making one float4.
+// function vertex format holds: rect, radii, color and the texture
+// rectangle, each pair of float2s making one float4.
 const vertStride = 3*4 + 8*2*4
 
 // fvf is the vertex format: a position and eight texture coordinate pairs,
@@ -55,10 +55,10 @@ func (v *verts) write(q int, in *gpu.Instance) {
 		f[0] = in.Rect[0] + quad[c*2]*in.Rect[2]
 		f[1] = in.Rect[1] + quad[c*2+1]*in.Rect[3]
 		f[2] = 0
-		// rect, radii, color and params, each as four floats.
+		// rect, radii, color and the texture rectangle, each as four floats.
 		copy(f[3:7], in.Rect[:])
 		copy(f[7:11], in.Radii[:])
 		copy(f[11:15], in.Color[:])
-		copy(f[15:19], in.Params[:])
+		copy(f[15:19], in.UV[:])
 	}
 }

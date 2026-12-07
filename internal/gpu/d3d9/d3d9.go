@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"syscall"
 	"unsafe"
+
+	"github.com/egoist/mygo/internal/scene"
 )
 
 // com is a COM object's vtable call: the first word of the object points at
@@ -127,6 +129,13 @@ type Renderer struct {
 	pending   verts
 	// shaders are the vertex and pixel shader.
 	shaders shaders
+	// atlases and images hold the texture of each atlas and image drawn
+	// from.
+	atlases map[*scene.Atlas]*texture
+	images  map[*scene.Image]*texture
+	// maskAtlas and colorAtlas are the textures the glyphs of the frame
+	// just drawn sampled.
+	maskAtlas, colorAtlas uintptr
 }
 
 // New makes a renderer for hwnd, or fails where the system has no device
@@ -251,6 +260,14 @@ func (r *Renderer) Release() {
 		com(r.vertexVB, d3dRelease)
 		r.vertexVB = 0
 	}
+	for _, t := range r.atlases {
+		t.release()
+	}
+	r.atlases = nil
+	for _, t := range r.images {
+		t.release()
+	}
+	r.images = nil
 	r.shaders.release()
 	if r.dev != 0 {
 		com(r.dev, d3dRelease)

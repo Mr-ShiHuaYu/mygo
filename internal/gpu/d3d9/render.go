@@ -68,11 +68,34 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
 	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
 	com(r.dev, devSetStreamSource, 0, r.vertexVB, 0, vertStride)
+	// A glyph's atlas is sampled at its texels, unblended: the shader reads
+	// the coverage the text was rasterized with, not a filtered copy.
+	com(r.dev, devSetSamplerState, 0, d3dSampMinFilter, d3dTexFilterPoint)
+	com(r.dev, devSetSamplerState, 0, d3dSampMagFilter, d3dTexFilterPoint)
+	com(r.dev, devSetSamplerState, 0, d3dSampMipFilter, d3dTexFilterNone)
+	com(r.dev, devSetSamplerState, 0, d3dSampAddressU, d3dTexAddressClamp)
+	com(r.dev, devSetSamplerState, 0, d3dSampAddressV, d3dTexAddressClamp)
+	bound := uintptr(0)
 
 	for i := range b.Batches {
 		bt := &b.Batches[i]
 		if bt.Count == 0 {
 			continue
+		}
+		// A batch of glyphs samples the atlas its glyphs came from; one of
+		// images, the image's own texture.
+		want := bt.Image
+		if want == 0 {
+			if bt.Class == gpu.ClassGlyph || bt.Class == gpu.ClassSubpixel {
+				want = r.colorAtlas
+				if bt.Class == gpu.ClassGlyph {
+					want = r.maskAtlas
+				}
+			}
+		}
+		if want != bound {
+			bound = want
+			com(r.dev, devSetTexture, 0, bound)
 		}
 		r.setScissor(bt.Scissor)
 		// A triangle strip joins its last triangle to the next quad's
@@ -136,8 +159,8 @@ func (r *Renderer) upload() error {
 	return nil
 }
 
-// Scene draws s, and presents it.
-func (r *Renderer) Scene(s *scene.Scene) error {
+// Render draws s, and presents it: the toolkit's name for a frame.
+func (r *Renderer) Render(s *scene.Scene) error {
 	if r.dev == 0 {
 		return errorNoDevice
 	}
@@ -145,9 +168,19 @@ func (r *Renderer) Scene(s *scene.Scene) error {
 		r.w, r.h = s.Width, s.Height
 		r.setViewport()
 	}
+	// The atlases the glyphs come from, uploaded before the frame draws
+	// them, and the textures of the images it shows.
+	mask, err := r.syncAtlas(s.MaskAtlas)
+	if err != nil {
+		return err
+	}
+	color, err := r.syncAtlas(s.ColorAtlas)
+	if err != nil {
+		return err
+	}
+	r.maskAtlas, r.colorAtlas = textureOf(mask), textureOf(color)
 	b := &gpu.Builder{}
-	built := b.Build(s, func(*scene.Image) uintptr { return 0 })
-	_ = built
+	b.Build(s, r.imageView)
 	if len(b.Instances) == 0 {
 		if err := r.Clear(s.Clear.Premul(1)); err != nil {
 			return err

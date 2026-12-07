@@ -5,13 +5,19 @@ package ui
 import (
 	"errors"
 
+	"github.com/egoist/mygo/internal/gpu/d3d9"
 	"github.com/egoist/mygo/internal/platform"
 )
 
-// Windows XP has no Direct3D 11, so 386 builds never register a GPU renderer.
-// prepareGPU stays nil and makeGPU returns early; windows draw in memory and
-// the backend presents each frame with GDI (SetDIBitsToDevice). This mirrors
-// setting MYGO_GPU=0, but is compiled in rather than requiring an env var.
-func newGPURenderer(platform.SurfaceNative) (gpuRenderer, error) {
-	return nil, errors.New("mygo: no GPU renderer on Windows XP; drawing in memory")
+// newGPURenderer asks for a Direct3D 9 device in the surface's window.
+//
+// Windows XP has no Direct3D 9 device on every display it can drive, and a
+// driver without 3D of its own gives none: the call fails there, and the
+// window draws in memory, as it always did. A system with a device draws on
+// the GPU.
+func newGPURenderer(n platform.SurfaceNative) (gpuRenderer, error) {
+	if n.HWND == 0 {
+		return nil, errors.New("the surface has no window")
+	}
+	return d3d9.New(n.HWND)
 }

@@ -1,18 +1,21 @@
 // The shader of the Direct3D 9 renderer, written for Shader Model 3.0.
 //
-// VMware's adapter, and the drivers of the era this renderer serves, give
-// no vertex declaration: CreateVertexDeclaration fails there, and a vertex
-// shader takes its input from a fixed function vertex format (FVF) instead.
-// An FVF holds eight texture coordinate pairs, so the shape a vertex
-// belongs to comes in as eight float2s, paired here into the float4s the
-// rest of the shader works with.
+// VMware's adapter gives no vertex declaration: CreateVertexDeclaration
+// fails there, and a vertex shader takes its input from a fixed function
+// vertex format (FVF) instead. An FVF holds eight texture coordinate pairs,
+// so a vertex carries sixteen floats besides its position, packed here into
+// the four float4s that describe the shape.
 //
 // It is shader.hlsl of package d3d11 lowered to Shader Model 3.0: the
-// instance constants come in per vertex, and the pixel shader instructions
-// 3.0 lacks are done with what it has.
+// instance constants come in per vertex, glyphs sample their atlas through
+// the same texture the images do, and the pixel shader instructions 3.0
+// lacks are done with what it has.
 
-// Globals holds the viewport, in pixels.
 float2 gViewport : register(c0);
+
+// The atlas a glyph or an image is sampled from: coverage masks in its
+// alpha, colored glyphs and images premultiplied.
+sampler2D gAtlas : register(s0);
 
 struct VSOut {
 	float4 pos    : POSITION;
@@ -21,22 +24,26 @@ struct VSOut {
 	float4 radii  : TEXCOORD2;
 	float4 color  : TEXCOORD3;
 	float4 params : TEXCOORD4;  // kind, dashed or grayscale, sigma, opacity
+	float4 uv     : TEXCOORD5;  // the texture rectangle, normalized
 };
 
-// vs places one vertex. The eight float2s are rect, radii, color and
-// params, each as two halves, in the order the stream lays them out.
+// vs places one vertex. The eight float2s carry rect, radii, color, params,
+// uv and the border color, in the order the stream lays them out.
 VSOut vs(float3 pos : POSITION,
          float2 r01 : TEXCOORD0, float2 r23 : TEXCOORD1,
          float2 d01 : TEXCOORD2, float2 d23 : TEXCOORD3,
          float2 c01 : TEXCOORD4, float2 c23 : TEXCOORD5,
-         float2 p01 : TEXCOORD6, float2 p23 : TEXCOORD7) {
+         float2 u01 : TEXCOORD6, float2 u23 : TEXCOORD7) {
 	VSOut o;
 	o.pos = float4(pos.x / gViewport.x * 2 - 1, 1 - pos.y / gViewport.y * 2, 0, 1);
 	o.pt = pos.xy;
 	o.rect = float4(r01, r23);
 	o.radii = float4(d01, d23);
 	o.color = float4(c01, c23);
-	o.params = float4(p01, p23);
+	o.uv = float4(u01, u23);
+	// The kind is in the texture rectangle's z: a fill has none, and the
+	// shader tells them apart by whether the rectangle is empty.
+	o.params = float4(o.uv.z > 0 ? 2 : 0, 0, 0, 0);
 	return o;
 }
 
@@ -65,12 +72,31 @@ float rectCoverage(float2 p, float4 rect, float4 radii) {
 	return c.x * c.y;
 }
 
-// ps paints the shape: its area in its color, its coverage as alpha, the
-// color premultiplied as the blend state expects.
+// ps paints the shape. A fill is its area in its color; a glyph (kind 2 or
+// 3) samples its atlas where the atlas's alpha is the coverage; an image
+// (kind 4) samples the whole texture rectangle. Every color comes out
+// premultiplied, as the blend state expects.
 float4 ps(VSOut i) : COLOR {
 	float a = rectCoverage(i.pt, i.rect, i.radii);
 	if (a <= 0)
 		discard;
+	float kind = i.params.x;
+	if (kind > 1.5) {
+		// A glyph or an image: sample where the vertex is, in texture
+		// coordinates.
+		float2 t = (i.pt - i.rect.xy) / i.rect.zw;
+		float2 uv = lerp(i.uv.xy, i.uv.zw, t);
+		float4 s = tex2D(gAtlas, uv);
+		if (kind < 3.5) {
+			// A coverage mask: its alpha is the coverage, the color the
+			// glyph's.
+			float4 c = i.color;
+			c.rgb *= c.a;
+			return c * s.a * a;
+		}
+		// An image, or a colored glyph: already premultiplied.
+		return s * a;
+	}
 	float4 c = i.color;
 	c.rgb *= c.a;
 	return c * a;
