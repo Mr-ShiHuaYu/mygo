@@ -152,6 +152,11 @@ func openDevice(ahead time.Duration) (device, int, error) {
 	d := &wasapiDevice{}
 	if err := d.open(ahead); err != nil {
 		d.close()
+		// WASAPI came with Windows Vista. Before it, and where its device is
+		// gone, waveOut is what there is to play through.
+		if out, n, werr := openWaveOut(ahead); werr == nil {
+			return out, n, nil
+		}
 		return nil, 0, err
 	}
 	return d, windowsFrames, nil
@@ -160,6 +165,12 @@ func openDevice(ahead time.Duration) (device, int, error) {
 func (d *wasapiDevice) open(ahead time.Duration) error {
 	if hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidMMDeviceEnumerator)), 0, clsctxAll,
 		uintptr(unsafe.Pointer(&iidIMMDeviceEnumerator)), uintptr(unsafe.Pointer(&d.enumerator))); failed(hr) {
+		if uint32(hr) == 0x80040154 { // REGDB_E_CLASSNOTREG
+			// WASAPI arrived with Windows Vista. A system older than that has
+			// no MMDeviceEnumerator to ask, and gets nothing to play through
+			// rather than an error to read on every frame.
+			return errUnsupported
+		}
 		return hresult("CoCreateInstance(MMDeviceEnumerator)", hr)
 	}
 	var dev uintptr
@@ -191,9 +202,21 @@ func (d *wasapiDevice) open(ahead time.Duration) error {
 		subFormat:      ksDataFormatSubtypeFloat,
 	}
 	// ahead, converted to the device's format by WASAPI's resampler.
-	duration := uintptr(ahead / 100) // in 100 ns
+	//
+	// hnsBufferDuration and hnsPeriodicity are REFERENCE_TIMEs: 64-bit
+	// counts of 100 ns, which take two uintptr on a 32-bit build and one on
+	// a 64-bit one. Passing each as one uintptr left the format pointer a
+	// slot off on 386, where Initialize answered E_INVALIDARG for every
+	// format, even the device's own. Both split into their two halves, a
+	// 64-bit build passes a zero high word, which is what it passed anyway.
+	duration := int64(ahead / 100)
 	flags := uintptr(audclntStreamFlagsEventCB | audclntStreamFlagsNoPersist | audclntStreamFlagsAutoConvert | audclntStreamFlagsSRCQuality)
-	if hr := comCall(d.client, 3, audclntShareModeShared, flags, duration, 0, uintptr(unsafe.Pointer(&f)), 0); failed(hr) {
+	lo := func(v int64) uintptr { return uintptr(uint32(v)) }
+	hi := func(v int64) uintptr { return uintptr(uint32(v >> 32)) }
+	if hr := comCall(d.client, 3, audclntShareModeShared, flags,
+		lo(duration), hi(duration), // hnsBufferDuration
+		0, 0, // hnsPeriodicity, in shared mode
+		uintptr(unsafe.Pointer(&f)), 0); failed(hr) {
 		return hresult("IAudioClient.Initialize", hr)
 	}
 	if hr := comCall(d.client, 4, uintptr(unsafe.Pointer(&d.frames))); failed(hr) {

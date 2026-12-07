@@ -1,0 +1,556 @@
+// Code editor shows MyGo's code editor and diff viewer: files of several
+// languages to edit, with completions of the words of the file, hovers,
+// diagnostics of TODO comments and the changes against the file as it
+// was in the gutter; and the diff of those changes, side by side or
+// unified, which edits the same buffer.
+//
+//    go run ./examples/code-editor
+//
+// In a Go file, complete funcdef or forrange with Tab to insert a snippet;
+// Tab and Shift+Tab visit its fields, and Escape ends snippet editing. In
+// README.md, Preview hides Markdown's marks off the caret's line.
+// package main
+
+import (
+    "fmt"
+    "log"
+    "slices"
+    "strings"
+    "unicode"
+
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui"
+    "github.com/egoist/mygo/ui/editor"
+)
+
+// file is a file of the example: its text as it was, and the buffer and
+// editor state editing it, kept across frames.
+type file struct {
+    name     string
+    original *editor.Buffer
+    editor   *editor.State
+    diff     *editor.DiffState
+}
+
+type app struct {
+    win      *mygo.Window
+    files    []*file
+    selected string
+    page     int // 0 the editor, 1 the diff
+    layout   int // the diff's: 0 split, 1 unified
+    inline   string
+    wrap     bool
+    preview  bool // Markdown's live preview
+}
+
+func newFile(name, text string) *file {
+    f := &file{name: name, original: editor.NewBuffer(text)}
+    buf := editor.NewBuffer(text)
+    lang := editor.LanguageForText(name, text)
+    buf.SetLanguage(lang)
+    f.original.SetLanguage(lang)
+    f.editor = &editor.State{Buffer: buf, DiffBase: f.original, WrapGuides: []int{100}}
+    f.diff = &editor.DiffState{Old: f.original, New: buf, Editable: true, HunkActions: true, LineSelection: true}
+    return f
+}
+
+func (a *app) current() *file {
+    for _, f := range a.files {
+        if f.name == a.selected {
+            return f
+        }
+    }
+    return a.files[0]
+}
+
+func (a *app) view(c *ui.Context) {
+    t := c.Theme()
+    f := a.current()
+    f.editor.SoftWrap = a.wrap
+    f.diff.Wrap = a.wrap
+    ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+        ui.Column(c).Width(200).PaddingY(12).Background(t.Surface).Shrink(0).Children(func() {
+            ui.Sidebar(c, &a.selected, func() {
+                for _, f := range a.files {
+                    label := f.name
+                    if f.editor.Buffer.Modified() {
+                        label += " •"
+                    }
+                    ui.SidebarItem(c, f.name, nil, label)
+                }
+            }).Grow(1).Label("Files")
+        })
+        ui.Column(c).Grow(1).FillHeight().Children(func() {
+            ui.Row(c).Gap(12).Padding(8, 12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+                ui.Segmented(c, &a.page, "Editor", "Changes")
+                if a.page == 1 {
+                    ui.Segmented(c, &a.layout, "Split", "Unified")
+                    ui.Select(c, &a.inline, []string{"Words", "Characters", "Off"})
+                }
+                ui.Box(c).Grow(1)
+                if a.page == 0 && isMarkdown(f) {
+                    ui.Text(c, "Preview").TextColor(t.TextMuted)
+                    ui.Switch(c, &a.preview).Label("Live preview")
+                }
+                ui.Text(c, "Wrap").TextColor(t.TextMuted)
+                ui.Switch(c, &a.wrap).Label("Soft wrap")
+            })
+            if a.page == 0 {
+                a.editorPage(c, f)
+            } else {
+                a.diffPage(c, f)
+            }
+        })
+    })
+}
+
+func (a *app) editorPage(c *ui.Context, f *file) {
+    t := c.Theme()
+    st := f.editor
+    st.OnCompletion = func(r editor.CompletionRequest) {
+        st.ShowCompletions(r.Offset-len(r.Prefix), wordsOf(st.Buffer, r.Prefix))
+    }
+    st.OnHover = func(r editor.HoverRequest) {
+        word, start, end := wordAt(st.Buffer, r.Offset)
+        if word == "" {
+            return
+        }
+        n := strings.Count(st.Buffer.String(), word)
+        st.ShowHover(start, end, fmt.Sprintf("%s: %d occurrence%s in %s", word, n, map[bool]string{true: "", false: "s"}[n == 1], f.name), nil)
+    }
+    st.SetDiagnostics(st.Buffer.Version(), todos(st.Buffer))
+    if a.preview && isMarkdown(f) {
+        rs, blocks := livePreview(st)
+        st.SetReplacements(rs)
+        st.SetBlocks(blocks)
+        st.SetLineStyles(headingStyles(st.Buffer))
+    } else {
+        st.SetReplacements(nil)
+        st.SetBlocks(nil)
+        st.SetLineStyles(nil)
+    }
+    editor.View(c, st).Grow(1).FillWidth().AutoFocus()
+    // The status bar.
+    pos := st.CursorPos()
+    sels := len(st.Selections())
+    lang := "Plain Text"
+    if l := st.Buffer.Language(); l != nil {
+        lang = l.Name
+    }
+    status := fmt.Sprintf("Ln %d, Col %d", pos.Line+1, pos.Col+1)
+    if sels > 1 {
+        status += fmt.Sprintf(" · %d selections", sels)
+    }
+    added, deleted := f.diff.Stats()
+    ui.Row(c).Gap(16).Padding(4, 12).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+        ui.Text(c, status).FontSize(12).TextColor(t.TextMuted)
+        ui.Text(c, fmt.Sprintf("+%d −%d", added, deleted)).FontSize(12).TextColor(t.TextMuted)
+        ui.Box(c).Grow(1)
+        ui.Text(c, fmt.Sprintf("%d lines · %s", st.Buffer.LineCount(), lang)).FontSize(12).TextColor(t.TextMuted)
+    })
+}
+
+func isMarkdown(f *file) bool {
+    l := f.editor.Buffer.Language()
+    return l != nil && l.Name == "Markdown"
+}
+
+func (a *app) diffPage(c *ui.Context, f *file) {
+    d := f.diff
+    d.Layout = editor.DiffLayout(a.layout)
+    switch a.inline {
+    case "Characters":
+        d.Inline = editor.DiffInlineChar
+    case "Off":
+        d.Inline = editor.DiffInlineNone
+    default:
+        d.Inline = editor.DiffInlineWordAlt
+    }
+    if len(d.Hunks()) == 0 && !d.Comparing() {
+        ui.Column(c).Grow(1).Center().Children(func() {
+            ui.Text(c, "No changes").FontSize(18).Bold()
+            ui.Text(c, "Edit "+f.name+" to see its changes here.").TextColor(c.Theme().TextMuted)
+        })
+        return
+    }
+    editor.DiffView(c, d).Grow(1).FillWidth()
+}
+
+// wordsOf completes prefix with the words of the buffer, as editors do
+// without a language server.
+func wordsOf(b *editor.Buffer, prefix string) []editor.Completion {
+    seen := map[string]bool{}
+    var out []editor.Completion
+    words := strings.FieldsFunc(b.String(), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' })
+    for _, w := range words {
+        if len(w) < 3 || seen[w] || w == prefix {
+            continue
+        }
+        seen[w] = true
+        out = append(out, editor.Completion{Label: w, Kind: editor.CompletionText, Detail: "word"})
+    }
+    if l := b.Language(); l != nil {
+        for _, k := range []string{"func", "return", "import", "package", "const", "struct", "interface", "range"} {
+            if !seen[k] {
+                out = append(out, editor.Completion{Label: k, Kind: editor.CompletionKeyword, Detail: "keyword"})
+            }
+        }
+    }
+    if l := b.Language(); l != nil && l.Name == "Go" {
+        out = append(out, goSnippets...)
+    }
+    slices.SortFunc(out, func(x, y editor.Completion) int { return strings.Compare(x.Label, y.Label) })
+    return out
+}
+
+// Templates are parsed once and shared by completions, not per frame.
+var goSnippets = []editor.Completion{
+    exampleSnippet("funcdef", "func ${1:name}(${2:args}) ${3:error} {\n\t$0\n}"),
+    exampleSnippet("forrange", "for ${1:index}, ${2:value} := range ${3:items} {\n\t$0\n}"),
+}
+
+func exampleSnippet(label, source string) editor.Completion {
+    s, err := editor.ParseSnippet(source)
+    if err != nil {
+        panic(err)
+    }
+    return editor.Completion{Label: label, Kind: editor.CompletionSnippet, Detail: "snippet · Tab visits fields", Snippet: s}
+}
+
+func wordAt(b *editor.Buffer, off int) (string, int, int) {
+    p := b.Pos(off)
+    line := b.Line(p.Line)
+    isWord := func(r byte) bool {
+        return r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+    }
+    a, z := p.Col, p.Col
+    for a > 0 && isWord(line[a-1]) {
+        a--
+    }
+    for z < len(line) && isWord(line[z]) {
+        z++
+    }
+    start := off - (p.Col - a)
+    return line[a:z], start, start + z - a
+}
+
+// todos marks the TODO comments as warnings.
+func todos(b *editor.Buffer) []editor.Diagnostic {
+    var out []editor.Diagnostic
+    for i := range b.LineCount() {
+        line := b.Line(i)
+        if at := strings.Index(line, "TODO"); at >= 0 {
+            start := b.Offset(editor.Pos{Line: i, Col: at})
+            out = append(out, editor.Diagnostic{Start: start, End: start + len(line) - at, Severity: editor.SeverityWarning,
+                Message: strings.TrimSpace(line[at:]), Source: "todo"})
+        }
+    }
+    return out
+}
+
+func main() {
+    a := &app{inline: "Words", selected: "server.go"}
+    for _, s := range samples {
+        a.files = append(a.files, newFile(s.name, s.text))
+    }
+    mygo.App.WhenReady(func() {
+        mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{{Role: mygo.RoleAppMenu}, {Role: mygo.RoleEditMenu}, {Role: mygo.RoleWindowMenu}}))
+        a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Code editor", Width: 1200, Height: 800, Content: ui.View(a.view)})
+    })
+    if err := mygo.App.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+
+// package main
+
+import (
+    "regexp"
+    "strings"
+
+    "github.com/egoist/mygo/ui"
+    "github.com/egoist/mygo/ui/editor"
+)
+
+var (
+    markdownEmphasis = regexp.MustCompile("(\\*\\*|\\*|`)([^*`]+)(\\*\\*|\\*|`)")
+    markdownLink     = regexp.MustCompile(`(\[)[^\]]+(\]\([^)]*\))`)
+    markdownHeading  = regexp.MustCompile(`^#{1,6} `)
+    markdownBullet   = regexp.MustCompile(`^\s*(-) `)
+    markdownTask     = regexp.MustCompile(`^\s*(- \[[ x]\])`)
+    markdownImage    = regexp.MustCompile(`^!\[([^\]]*)\]\([^)]*\)\s*$`)
+)
+
+// livePreview shows Markdown as it reads, the file's text staying as it
+// is: the marks hide, bullets show as dots and tasks as check boxes,
+// images show under their lines and tables in place of theirs, but on
+// the lines with a caret, whose source shows to edit.
+func livePreview(st *editor.State) ([]editor.Replacement, []editor.Block) {
+    b := st.Buffer
+    carets := map[int]bool{}
+    for _, s := range st.Selections() {
+        for line := b.Pos(s.Start()).Line; line <= b.Pos(s.End()).Line; line++ {
+            carets[line] = true
+        }
+    }
+    var out []editor.Replacement
+    var blocks []editor.Block
+    fenced := false
+    for i := 0; i < b.LineCount(); i++ {
+        line := b.Line(i)
+        if strings.HasPrefix(line, "```") {
+            fenced = !fenced
+            continue
+        }
+        if fenced {
+            continue
+        }
+        start := b.Offset(editor.Pos{Line: i})
+        // A table's lines, in place of which it shows.
+        if strings.HasPrefix(line, "|") {
+            last, touched := i, carets[i]
+            for last+1 < b.LineCount() && strings.HasPrefix(b.Line(last+1), "|") {
+                last++
+                touched = touched || carets[last]
+            }
+            if !touched && last+1 < b.LineCount() {
+                out = append(out, editor.Replacement{Start: start, End: b.Offset(editor.Pos{Line: last + 1})})
+                blocks = append(blocks, tableBlock(b, i, last))
+            }
+            i = last
+            continue
+        }
+        if m := markdownImage.FindStringSubmatch(line); m != nil {
+            blocks = append(blocks, imageBlock(i, m[1]))
+            continue
+        }
+        if carets[i] {
+            continue
+        }
+        if m := markdownHeading.FindStringIndex(line); m != nil {
+            out = append(out, editor.Replacement{Start: start, End: start + m[1]})
+        }
+        if m := markdownTask.FindStringSubmatchIndex(line); m != nil {
+            out = append(out, taskBox(st, start+m[2], start+m[3]))
+        } else if m := markdownBullet.FindStringSubmatchIndex(line); m != nil {
+            out = append(out, editor.Replacement{Start: start + m[2], End: start + m[3], Text: "•"})
+        }
+        for _, m := range markdownEmphasis.FindAllStringSubmatchIndex(line, -1) {
+            if line[m[2]:m[3]] == line[m[6]:m[7]] {
+                out = append(out, editor.Replacement{Start: start + m[2], End: start + m[3]},
+                    editor.Replacement{Start: start + m[6], End: start + m[7]})
+            }
+        }
+        for _, m := range markdownLink.FindAllStringSubmatchIndex(line, -1) {
+            out = append(out, editor.Replacement{Start: start + m[2], End: start + m[3]},
+                editor.Replacement{Start: start + m[4], End: start + m[5]})
+        }
+    }
+    return out, blocks
+}
+
+// imageBlock shows a picture under its line: here a card with its text,
+// as high as a real one would lay out.
+func imageBlock(line int, alt string) editor.Block {
+    return editor.Block{Line: line, Height: 96, Label: alt,
+        Content: func(c *ui.Context, e ui.Element, b editor.Block) {
+            t := c.Theme()
+            e.Padding(4, 0).Children(func() {
+                ui.Box(c).Width(220).Height(88).Center().Background(t.Surface).Radius(8).Children(func() {
+                    ui.Text(c, alt).TextColor(t.TextMuted)
+                })
+            })
+        }}
+}
+
+// tableBlock shows the table of lines first to last in place of them,
+// its second line being the one under its head.
+func tableBlock(b *editor.Buffer, first, last int) editor.Block {
+    var rows [][]string
+    for i := first; i <= last; i++ {
+        if i == first+1 {
+            continue
+        }
+        cells := strings.Split(strings.Trim(strings.TrimSpace(b.Line(i)), "|"), "|")
+        for j := range cells {
+            cells[j] = strings.TrimSpace(cells[j])
+        }
+        rows = append(rows, cells)
+    }
+    return editor.Block{Line: first, Height: float32(len(rows)) * 28, Label: "Table",
+        Content: func(c *ui.Context, e ui.Element, _ editor.Block) {
+            t := c.Theme()
+            e.Padding(4, 0).Children(func() {
+                ui.Column(c).Width(360).Border(1, t.Border).Radius(6).Children(func() {
+                    for i, row := range rows {
+                        ui.Row(c).Padding(4, 8).Children(func() {
+                            for _, cell := range row {
+                                text := ui.Text(c, cell).Grow(1).Width(0)
+                                if i == 0 {
+                                    text.Bold()
+                                }
+                            }
+                        })
+                    }
+                })
+            })
+        }}
+}
+
+// taskBox draws a check box in place of a task's "- [ ]", which a click
+// toggles in the text.
+func taskBox(st *editor.State, start, end int) editor.Replacement {
+    done := strings.Contains(st.Buffer.Slice(start, end), "x")
+    label, mark := "Not done", "☐"
+    if done {
+        label, mark = "Done", "☑"
+    }
+    return editor.Replacement{Start: start, End: end, Label: label, Interactive: true,
+        Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
+            e.Children(func() {
+                b := ui.ButtonBase(c).Fill().Center().KeepFocus().Cursor(ui.CursorPointer).Label(label)
+                b.Children(func() { ui.Text(c, mark) })
+                if b.Clicked() {
+                    text := "x"
+                    if done {
+                        text = " "
+                    }
+                    st.Buffer.Edit(editor.Edit{Start: r.End - 2, End: r.End - 1, Text: text})
+                }
+            })
+        }}
+}
+
+// headingStyles shows the headings in larger type, by their level, on the
+// lines with a caret too, as their marks show there.
+func headingStyles(b *editor.Buffer) []editor.LineStyle {
+    var out []editor.LineStyle
+    fenced := false
+    for i := range b.LineCount() {
+        line := b.Line(i)
+        if strings.HasPrefix(line, "```") {
+            fenced = !fenced
+        }
+        if m := markdownHeading.FindString(line); m != "" && !fenced {
+            level := len(m) - 1
+            out = append(out, editor.LineStyle{Line: i, Font: ui.Font{Size: float32(26 - 3*level), Weight: 700}})
+        }
+    }
+    return out
+}
+
+// package main
+
+var samples = []struct{ name, text string }{
+    {"server.go", `// Package server serves greetings over HTTP.
+package server
+
+import (
+    "encoding/json"
+    "fmt"
+    "net/http"
+    "strings"
+    "sync"
+)
+
+// Server greets the names it is sent, and counts them.
+type Server struct {
+    mu     sync.Mutex
+    counts map[string]int
+    prefix string
+}
+
+// New returns a server greeting with prefix.
+func New(prefix string) *Server {
+    return &Server{counts: map[string]int{}, prefix: prefix}
+}
+
+// ServeHTTP greets the name in the query, as JSON.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+    name := strings.TrimSpace(r.URL.Query().Get("name"))
+    if name == "" {
+        http.Error(w, "missing name", http.StatusBadRequest)
+        return
+    }
+    s.mu.Lock()
+    s.counts[name]++
+    n := s.counts[name]
+    s.mu.Unlock()
+    // TODO: rate limit greetings per address.
+    w.Header().Set("Content-Type", "application/json")
+    json.NewEncoder(w).Encode(map[string]any{
+        "greeting": fmt.Sprintf("%s, %s!", s.prefix, name),
+        "count":    n,
+    })
+}
+`},
+    {"App.tsx", `import { useEffect, useState } from "react";
+
+type Todo = { id: number; title: string; done: boolean };
+
+// TODO: persist todos in local storage.
+export function App({ initial }: { initial: Todo[] }) {
+  const [todos, setTodos] = useState<Todo[]>(initial);
+  const [filter, setFilter] = useState<"all" | "open">("all");
+
+  useEffect(() => {
+    document.title = ` + "`${todos.filter((t) => !t.done).length} open`" + `;
+  }, [todos]);
+
+  const shown = filter === "all" ? todos : todos.filter((t) => !t.done);
+  return (
+    <ul className="todos">
+      {shown.map((t) => (
+        <li key={t.id} onClick={() => setTodos(toggle(todos, t.id))}>
+          {t.title}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function toggle(todos: Todo[], id: number): Todo[] {
+  return todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t));
+}
+`},
+    {"style.css", `:root {
+  --accent: #2563eb;
+  --radius: 6px;
+}
+
+.todos {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+}
+
+.todos li:hover {
+  background: color-mix(in oklab, var(--accent) 12%, white);
+  border-radius: var(--radius);
+}
+`},
+    {"fib.py", `"""Fibonacci numbers, three ways."""
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    """The nth Fibonacci number, recursively."""
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+def fib_iter(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+
+if __name__ == "__main__":
+    # TODO: take n from the command line.
+    print(f"fib(30) = {fib(30)}, {fib_iter(30)!r}")
+`},
+    {"README.md", "# Code editor\n\nAn example of **MyGo**'s `ui.CodeEditor` and `ui.DiffViewer`.\n\n- Edit a file, then open *Changes*.\n- Press `Cmd+D` to select the next occurrence.\n- [ ] Turn on *Preview*, and click this box.\n- [x] See the [docs](docs/ui/code-editor.md).\n\n![The editor](editor.png)\n\n| Key | Does |\n| --- | --- |\n| Cmd+D | Next occurrence |\n| Cmd+F | Find |\n\n```go\nst := &ui.CodeEditorState{Buffer: ui.NewCodeBuffer(src)}\nui.CodeEditor(c, st).Fill()\n```\n"},
+}

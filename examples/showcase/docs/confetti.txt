@@ -1,0 +1,710 @@
+// package main
+
+import (
+    "math/rand/v2"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// app is the window's state: the bursts in the air, those still to come,
+// and the options of the stage's bursts.
+type app struct {
+    bursts   []*burst
+    emitters []*emitter
+    nextID   uint64
+    // w and h are the window's size as the view last ran, and dark
+    // whether its theme was dark, for demos whose white pieces would not
+    // show on a light background.
+    w, h float32
+    dark bool
+    // pressX and pressY are where the stage was last pressed.
+    pressX, pressY float32
+    // The stage's options, as its sliders set them.
+    count, angle, spread, velocity, decay, gravity, drift, scalar float64
+}
+
+func newApp() *app {
+    s := &app{}
+    s.resetOptions()
+    return s
+}
+
+// resetOptions sets the stage's options as they start: a ring of
+// canvas-confetti's default pieces.
+func (s *app) resetOptions() {
+    d := Defaults()
+    s.count, s.angle, s.spread, s.velocity = 150, d.Angle, 360, 30
+    s.decay, s.gravity, s.drift, s.scalar = d.Decay, d.Gravity, d.Drift, d.Scalar
+}
+
+// maxPieces is how many pieces can be in the air: every piece costs each
+// frame that paints, so a button pressed again and again lets the oldest,
+// most faded pieces go first.
+const maxPieces = 1500
+
+// burst throws a burst of confetti as o says.
+func (s *app) burst(o Options) {
+    s.bursts = append(s.bursts, newBurst(o, float32(o.X)*s.w, float32(o.Y)*s.h, s.nextID))
+    s.nextID++
+    for over := s.inAir() - maxPieces; over > 0; {
+        b := s.bursts[0]
+        if len(b.pieces) > over {
+            b.pieces = b.pieces[over:]
+            break
+        }
+        over -= len(b.pieces)
+        s.bursts = s.bursts[1:]
+    }
+}
+
+// inAir returns how many pieces are in the air.
+func (s *app) inAir() int {
+    n := 0
+    for _, b := range s.bursts {
+        n += len(b.pieces)
+    }
+    return n
+}
+
+// emitter fires n times, every so often, for demos that throw confetti
+// for a while.
+type emitter struct {
+    next  time.Time
+    every time.Duration
+    i, n  int
+    fire  func(i, n int)
+}
+
+// repeat calls fire(i, n) n times, now and every d after.
+func (s *app) repeat(now time.Time, d time.Duration, n int, fire func(i, n int)) {
+    fire(0, n)
+    if n > 1 {
+        s.emitters = append(s.emitters, &emitter{next: now.Add(d), every: d, i: 1, n: n, fire: fire})
+    }
+}
+
+// preset is one of canvas-confetti's demos.
+type preset struct {
+    name, about string
+    run         func(s *app, now time.Time)
+}
+
+var presets = []preset{
+    {"Basic Cannon", "One burst, up from below", func(s *app, now time.Time) {
+        o := Defaults()
+        o.Count, o.Spread, o.Y = 100, 70, 0.6
+        s.burst(o)
+    }},
+    {"Random Direction", "Another angle every time", func(s *app, now time.Time) {
+        o := Defaults()
+        o.Angle = 55 + rand.Float64()*70
+        o.Spread = 50 + rand.Float64()*20
+        o.Count = 50 + rand.IntN(50)
+        o.Y = 0.6
+        s.burst(o)
+    }},
+    {"Realistic Look", "Five bursts, fast to slow", func(s *app, now time.Time) {
+        const total = 200
+        fire := func(share float64, change func(o *Options)) {
+            o := Defaults()
+            o.Count, o.Y = int(total*share), 0.7
+            change(&o)
+            s.burst(o)
+        }
+        fire(0.25, func(o *Options) { o.Spread, o.StartVelocity = 26, 55 })
+        fire(0.2, func(o *Options) { o.Spread = 60 })
+        fire(0.35, func(o *Options) { o.Spread, o.Decay, o.Scalar = 100, 0.91, 0.8 })
+        fire(0.1, func(o *Options) { o.Spread, o.StartVelocity, o.Decay, o.Scalar = 120, 25, 0.92, 1.2 })
+        fire(0.1, func(o *Options) { o.Spread, o.StartVelocity = 120, 45 })
+    }},
+    {"Fireworks", "Bursts all around for 5 s", func(s *app, now time.Time) {
+        s.repeat(now, 250*time.Millisecond, 20, func(i, n int) {
+            for _, x := range [][2]float64{{0.1, 0.3}, {0.7, 0.9}} {
+                o := Defaults()
+                o.Count = 50 * (n - i) / n
+                o.StartVelocity, o.Spread, o.Ticks = 30, 360, 60
+                o.X = x[0] + rand.Float64()*(x[1]-x[0])
+                o.Y = rand.Float64() - 0.2
+                s.burst(o)
+            }
+        })
+    }},
+    {"Stars", "Golden stars floating out", func(s *app, now time.Time) {
+        s.repeat(now, 100*time.Millisecond, 3, func(int, int) {
+            o := Defaults()
+            o.Spread, o.Ticks, o.Gravity, o.Decay, o.StartVelocity = 360, 50, 0, 0.94, 30
+            o.Colors = []ui.Color{ui.Hex("#ffe400"), ui.Hex("#ffbd00"), ui.Hex("#e89400"), ui.Hex("#ffca6c"), ui.Hex("#fdffb8")}
+            o.Count, o.Scalar, o.Shapes = 40, 1.2, []Shape{Star}
+            s.burst(o)
+            o.Count, o.Scalar, o.Shapes = 10, 0.75, []Shape{Circle}
+            s.burst(o)
+        })
+    }},
+    {"Snow", "Flakes drifting down for 8 s", func(s *app, now time.Time) {
+        const n = 270
+        skew := 1.0
+        s.repeat(now, 30*time.Millisecond, n, func(i, n int) {
+            left := float64(n-i) / float64(n)
+            skew = max(0.8, skew-0.001)
+            o := Defaults()
+            o.Count, o.StartVelocity, o.Shapes = 1, 0, []Shape{Circle}
+            o.Ticks = int(max(200, 500*left))
+            o.X, o.Y = rand.Float64(), rand.Float64()*skew-0.2
+            o.Colors = []ui.Color{ui.Hex("#ffffff"), ui.Hex("#dbeafe"), ui.Hex("#bfdbfe")}
+            if !s.dark {
+                o.Colors = []ui.Color{ui.Hex("#93c5fd"), ui.Hex("#bfdbfe"), ui.Hex("#cbd5e1")}
+            }
+            o.Gravity = 0.4 + rand.Float64()*0.2
+            o.Scalar = 0.4 + rand.Float64()*0.6
+            o.Drift = -0.4 + rand.Float64()*0.8
+            s.burst(o)
+        })
+    }},
+    {"School Pride", "Cannons from both sides", func(s *app, now time.Time) {
+        s.repeat(now, 25*time.Millisecond, 160, func(int, int) {
+            for _, side := range []struct{ angle, x float64 }{{60, 0}, {120, 1}} {
+                o := Defaults()
+                o.Count, o.Angle, o.Spread, o.X = 2, side.angle, 55, side.x
+                o.Colors = []ui.Color{ui.Hex("#bb0000"), ui.Hex("#ffffff")}
+                if !s.dark {
+                    o.Colors[1] = ui.Hex("#1e293b")
+                }
+                s.burst(o)
+            }
+        })
+    }},
+    {"Emoji", "Unicorns and rainbows", func(s *app, now time.Time) {
+        s.repeat(now, 100*time.Millisecond, 3, func(int, int) {
+            o := Defaults()
+            o.Spread, o.Ticks, o.Gravity, o.Decay, o.StartVelocity = 360, 60, 0, 0.96, 20
+            o.Shapes, o.Scalar = []Shape{Text("🦄"), Text("🌈")}, 2
+            o.Count = 30
+            s.burst(o)
+            o.Count, o.Flat = 5, true
+            s.burst(o)
+            o.Count, o.Flat, o.Scalar, o.Shapes = 15, false, 1, []Shape{Circle}
+            s.burst(o)
+        })
+    }},
+    {"Hearts", "A shape drawn as a path", func(s *app, now time.Time) {
+        s.repeat(now, 100*time.Millisecond, 3, func(int, int) {
+            o := Defaults()
+            o.Spread, o.Ticks, o.Gravity, o.Decay, o.StartVelocity = 360, 70, 0.3, 0.95, 25
+            o.Count, o.Scalar, o.Shapes, o.Flat = 25, 1.5, []Shape{Heart}, true
+            o.Colors = []ui.Color{ui.Hex("#ff4d6d"), ui.Hex("#ff758f"), ui.Hex("#c9184a"), ui.Hex("#ffb3c1")}
+            s.burst(o)
+        })
+    }},
+}
+
+func (s *app) view(c *ui.Context) {
+    t := c.Theme()
+    now := c.Now()
+    s.w, s.h = c.Size()
+    s.dark = t.Dark
+    // While the desktop asks for less motion, nothing flies: the pieces
+    // would only show where they land, fading.
+    still := c.Preferences().ReduceMotion
+
+    // The demos that throw confetti for a while.
+    emitters := s.emitters[:0]
+    for _, e := range s.emitters {
+        for e.i < e.n && !now.Before(e.next) {
+            if !still {
+                e.fire(e.i, e.n)
+            }
+            e.i++
+            e.next = e.next.Add(e.every)
+        }
+        if e.i < e.n {
+            emitters = append(emitters, e)
+        }
+    }
+    s.emitters = emitters
+
+    ui.Column(c).Fill().Padding(24).Gap(20).Children(func() {
+        ui.Row(c).AlignItems(ui.End).Gap(12).Children(func() {
+            ui.Column(c).Gap(4).Grow(1).Children(func() {
+                ui.Text(c, "Confetti").FontSize(28).Bold()
+                ui.Text(c, "canvas-confetti's demos in native UI, every piece moved by poses that only paint.").TextColor(t.TextMuted)
+            })
+            ui.Textf(c, "%d in the air", s.inAir()).FontSize(12).TextColor(t.TextMuted)
+        })
+        if still {
+            ui.Text(c, "Confetti rests while the desktop asks for less motion.").TextColor(t.Warning)
+        }
+        ui.Row(c).Grow(1).Gap(16).AlignItems(ui.Stretch).Children(func() {
+            ui.Column(c).Grow(1).Gap(16).Children(func() {
+                s.presets(c, now, still)
+                stage := ui.Column(c).Key("stage").Grow(1).Center().Gap(6).Radius(12).
+                    Border(1, t.Border).BorderStyle(ui.BorderDashed).Cursor(ui.CursorPointer)
+                stage.Children(func() {
+                    ui.Text(c, "Click anywhere here").Bold()
+                    ui.Text(c, "to throw your burst from the pointer").FontSize(12).TextColor(t.TextMuted)
+                })
+                // Where the stage was pressed, noted as the press comes and
+                // left to go on to Clicked: PointerPosition would build the
+                // view, every piece in the air with it, as the pointer moves.
+                stage.HandleInput(func(ev ui.InputEvent) bool {
+                    if ev.Kind == ui.InputPointerDown {
+                        s.pressX, s.pressY = ev.X, ev.Y
+                    }
+                    return false
+                })
+                if stage.Clicked() && !still {
+                    s.burst(s.custom(stage.LocalToWindow(s.pressX, s.pressY)))
+                }
+            })
+            s.controls(c)
+        })
+    })
+
+    // The pieces fly over everything, under the window's own (0, 0), and
+    // let the pointer through. Bursts that faded away go.
+    bursts := s.bursts[:0]
+    for _, b := range s.bursts {
+        if b.launched.IsZero() || now.Sub(b.launched) < b.life {
+            bursts = append(bursts, b)
+        }
+    }
+    clear(s.bursts[len(bursts):])
+    s.bursts = bursts
+    ui.Box(c).Key("confetti").Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Children(func() {
+        for _, b := range s.bursts {
+            b.build(c, now)
+        }
+    })
+    // The view runs again once a burst faded, to let it go.
+    var gone time.Duration
+    for _, b := range s.bursts {
+        if b.launched.IsZero() {
+            continue
+        }
+        if d := b.life - now.Sub(b.launched); gone == 0 || d < gone {
+            gone = d
+        }
+    }
+    if gone > 0 {
+        c.After(gone)
+    }
+    // And when a demo throws more.
+    for _, e := range s.emitters {
+        c.After(e.next.Sub(now))
+    }
+}
+
+// presets builds a tile for each of canvas-confetti's demos, which lifts
+// under the pointer and sinks as it presses.
+func (s *app) presets(c *ui.Context, now time.Time, still bool) {
+    t := c.Theme()
+    ui.Grid(c).Columns(3).Gap(12).Children(func() {
+        for i, p := range presets {
+            tile := ui.ButtonBase(c.Key(i)).Label(p.name).Column().AlignItems(ui.Start).Gap(4).Padding(12, 14).
+                Radius(10).Border(1, t.Border).Cursor(ui.CursorPointer)
+            bg, lift := t.Surface, ui.Pose{}
+            if tile.Pressed() {
+                bg, lift = t.SurfacePressed, ui.Pose{Scale: 0.97}
+            } else if tile.Hovered() {
+                bg, lift = t.SurfaceHover, ui.Pose{Y: -2}
+            }
+            // The lift is a pose, which moves in frames that only paint; a
+            // color that animated (AnimateColor) would build the view, and
+            // every piece in the air, in each frame of its change.
+            tile.Background(bg).AnimatePose(lift, ui.Snappy).
+                Children(func() {
+                    ui.Text(c, p.name).Bold()
+                    ui.Text(c, p.about).FontSize(12).TextColor(t.TextMuted)
+                })
+            if tile.Clicked() && !still {
+                p.run(s, now)
+            }
+        }
+    })
+}
+
+// controls builds the sliders of the stage's bursts.
+func (s *app) controls(c *ui.Context) {
+    t := c.Theme()
+    ui.Column(c).Width(280).Gap(10).Padding(16).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
+        ui.Text(c, "Your burst").Bold()
+        slider := func(label string, v *float64, lo, hi float64, format string) {
+            ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+                ui.Text(c, label).FontSize(12).Width(62)
+                ui.Slider(c.Key(label), v, lo, hi).Label(label).Grow(1)
+                ui.Textf(c, format, *v).FontSize(12).Width(40).TextAlign(ui.End).TextColor(t.TextMuted)
+            })
+        }
+        slider("Count", &s.count, 1, 400, "%.0f")
+        slider("Angle", &s.angle, 0, 360, "%.0f°")
+        slider("Spread", &s.spread, 0, 360, "%.0f°")
+        slider("Velocity", &s.velocity, 0, 90, "%.0f")
+        slider("Decay", &s.decay, 0.8, 0.99, "%.2f")
+        slider("Gravity", &s.gravity, -1, 3, "%.1f")
+        slider("Drift", &s.drift, -2, 2, "%.1f")
+        slider("Size", &s.scalar, 0.4, 3, "%.1f×")
+        ui.Spacer(c)
+        if ui.Button(c, "Reset").Clicked() {
+            s.resetOptions()
+        }
+    })
+}
+
+// custom returns the stage's options for a burst from (x, y) in window
+// DIPs.
+func (s *app) custom(x, y float32) Options {
+    o := Defaults()
+    o.Count = int(s.count)
+    o.Angle, o.Spread, o.StartVelocity, o.Decay = s.angle, s.spread, s.velocity, s.decay
+    o.Gravity, o.Drift, o.Scalar = s.gravity, s.drift, s.scalar
+    o.X, o.Y = float64(x/s.w), float64(y/s.h)
+    return o
+}
+
+// package main
+
+import (
+    "math"
+    "math/rand/v2"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// Options say how a burst of confetti flies, as canvas-confetti's: speeds
+// and distances are in DIPs per tick, a sixtieth of a second, as it moves
+// its pieces once per animation frame.
+type Options struct {
+    // Count is how many pieces the burst throws.
+    Count int
+    // Angle is the direction it throws them, in degrees counterclockwise
+    // from the right (90 is up), and Spread how far they stray from it,
+    // in degrees.
+    Angle, Spread float64
+    // StartVelocity is how fast a piece starts, from half of it to one and
+    // a half times it; Decay is what its speed keeps every tick.
+    StartVelocity, Decay float64
+    // Gravity pulls the pieces down 3 DIPs every tick, times Gravity, and
+    // Drift moves them sideways.
+    Gravity, Drift float64
+    // Ticks is how long the pieces last, fading as they go.
+    Ticks int
+    // X and Y are where the burst starts, as fractions of the window's
+    // width and height.
+    X, Y float64
+    // Colors and Shapes are chosen from at random for each piece.
+    Colors []ui.Color
+    Shapes []Shape
+    // Scalar scales the pieces.
+    Scalar float64
+    // Flat keeps the pieces facing the viewer instead of tumbling.
+    Flat bool
+}
+
+// Shape is how a piece of confetti looks: a Square, a Circle, a Star, a
+// Heart, or Text, an emoji.
+type Shape struct {
+    kind shapeKind
+    text string
+}
+
+type shapeKind uint8
+
+const (
+    square shapeKind = iota
+    circle
+    star
+    heart
+    text
+)
+
+var (
+    Square = Shape{kind: square}
+    Circle = Shape{kind: circle}
+    Star   = Shape{kind: star}
+    Heart  = Shape{kind: heart}
+)
+
+// Text is a piece of confetti showing s, as an emoji.
+func Text(s string) Shape { return Shape{kind: text, text: s} }
+
+// defaultColors are canvas-confetti's.
+var defaultColors = []ui.Color{
+    ui.Hex("#26ccff"), ui.Hex("#a25afd"), ui.Hex("#ff5e7e"), ui.Hex("#88ff5a"),
+    ui.Hex("#fcff42"), ui.Hex("#ffa62d"), ui.Hex("#ff36ff"),
+}
+
+// Defaults returns canvas-confetti's options: 50 squares and circles
+// thrown up from the middle of the window.
+func Defaults() Options {
+    return Options{
+        Count:         50,
+        Angle:         90,
+        Spread:        45,
+        StartVelocity: 45,
+        Decay:         0.9,
+        Gravity:       1,
+        Ticks:         200,
+        X:             0.5,
+        Y:             0.5,
+        Colors:        defaultColors,
+        Shapes:        []Shape{Square, Circle},
+        Scalar:        1,
+    }
+}
+
+// tick is how long canvas-confetti moves its pieces once.
+const tick = time.Second / 60
+
+// burst is a burst of confetti in the air. canvas-confetti adds up three
+// motions for each piece: a burst that slows down as its speed decays, a
+// fall at a steady speed under gravity and drift, which fades it, and a
+// spin, seen in a tilted plane, which makes it tumble. Here each is a pose:
+// the fall, the same for every piece of a burst, moves the whole burst,
+// in which each piece bursts out, tilted, and spins.
+type burst struct {
+    id     uint64
+    x, y   float32 // where it starts, in window DIPs
+    life   time.Duration
+    fall   ui.Pose
+    ease   ui.Easing // of the pieces' burst
+    pieces []piece
+    // launched is when it headed for its poses, zero while it still shows
+    // where it starts.
+    launched time.Time
+}
+
+// piece is a piece of confetti in a burst.
+type piece struct {
+    id    int // its place in the burst, which keys it
+    w, h  float32
+    color ui.Color
+    shape Shape
+    // to is where the burst carries it, and spin how many degrees it turns
+    // in its plane, which tilt turns away from the viewer around an axis
+    // turned by turn degrees.
+    to         ui.Pose
+    spin       float32
+    tilt, turn float32
+}
+
+// newBurst makes a burst starting at (x, y) in window DIPs.
+func newBurst(o Options, x, y float32, id uint64) *burst {
+    shapes, colors := o.Shapes, o.Colors
+    if len(shapes) == 0 {
+        shapes = []Shape{Square, Circle}
+    }
+    if len(colors) == 0 {
+        colors = defaultColors
+    }
+    ticks := float64(max(o.Ticks, 1))
+    b := &burst{
+        id:     id,
+        x:      x,
+        y:      y,
+        life:   time.Duration(ticks) * tick,
+        fall:   ui.Pose{X: float32(o.Drift * ticks), Y: float32(3 * o.Gravity * ticks), Fade: 1},
+        ease:   decayEase(o.Decay, ticks),
+        pieces: make([]piece, o.Count),
+    }
+    // What the speed adds up to over the ticks, per DIP per tick of the
+    // starting speed.
+    reach := ticks
+    if o.Decay != 1 {
+        reach = (1 - math.Pow(o.Decay, ticks)) / (1 - o.Decay)
+    }
+    angle, spread := o.Angle*math.Pi/180, o.Spread*math.Pi/180
+    for i := range b.pieces {
+        dir := -angle + spread/2 - rand.Float64()*spread
+        speed := o.StartVelocity*0.5 + rand.Float64()*o.StartVelocity
+        shape := shapes[rand.IntN(len(shapes))]
+        p := piece{
+            id:    i,
+            color: colors[rand.IntN(len(colors))],
+            shape: shape,
+            to:    ui.Pose{X: float32(math.Cos(dir) * speed * reach), Y: float32(math.Sin(dir) * speed * reach)},
+        }
+        s := float32(o.Scalar)
+        switch shape.kind {
+        case square:
+            p.w, p.h = 10*s, 10*s*(0.5+0.4*rand.Float32())
+        case circle:
+            p.w, p.h = 8*s, 8*s
+        case star:
+            p.w, p.h = 16*s, 16*s
+        case heart:
+            p.w, p.h = 14*s, 13*s
+        case text:
+            p.w, p.h = 12*s, 12*s
+        }
+        if !o.Flat {
+            p.tilt = 45 + 40*rand.Float32()
+            p.turn = 360 * rand.Float32()
+            if shape.kind != circle {
+                // About a turn a second, either way, as canvas-confetti
+                // turns its pieces' tilt 0.1 radians a tick. A circle looks
+                // the same however it spins.
+                turns := (0.6 + 0.8*rand.Float64()) * b.life.Seconds()
+                if rand.IntN(2) == 0 {
+                    turns = -turns
+                }
+                p.spin = float32(turns * 360)
+            }
+        }
+        b.pieces[i] = p
+    }
+    return b
+}
+
+// decayEase is how far a burst has gone, as a fraction of how far it goes,
+// t of the way through ticks ticks, its speed keeping decay of itself
+// every tick.
+func decayEase(decay, ticks float64) ui.Easing {
+    if decay == 1 {
+        return ui.Linear
+    }
+    // decay^(t ticks), as an exponential, which is cheaper every frame.
+    k := math.Log(decay) * ticks
+    total := 1 - math.Exp(k)
+    return func(t float32) float32 {
+        return float32((1 - math.Exp(k*float64(t))) / total)
+    }
+}
+
+// build builds the burst: a box that falls and fades, and in it a box for
+// each piece, tilted, which bursts out, with what it shows spinning in it,
+// or showing on it when it does not spin, as a circle. Every box costs
+// each frame that paints it, but the poses move them in frames that only
+// paint. A pose starts at the first one it gets, so a new burst shows
+// where it starts until a frame showed it there, and then heads off. (A
+// frame can build the view more than once, as after a click, and only the
+// last build is posed.)
+func (b *burst) build(c *ui.Context, now time.Time) {
+    group := ui.Box(c.Key(b.id)).Absolute().Left(b.x).Top(b.y).Size(1, 1).PassThrough()
+    if b.launched.IsZero() && group.Bounds().W > 0 {
+        b.launched = now
+    }
+    launched := !b.launched.IsZero()
+    if !launched {
+        c.AnimationFrame()
+    }
+    linear := ui.Animation{Duration: b.life, Ease: ui.Linear}
+    var fall ui.Pose
+    if launched {
+        fall = b.fall
+    }
+    group.AnimatePose(fall, linear).Children(func() {
+        for i := range b.pieces {
+            p := &b.pieces[i]
+            var to, spin ui.Pose
+            if launched {
+                to, spin = p.to, ui.Pose{Rotate: p.spin}
+            }
+            var e ui.Element
+            if p.spin == 0 {
+                e = p.shapeBox(c.Key(p.id))
+            } else {
+                e = ui.Box(c.Key(p.id))
+            }
+            e.Absolute().Left(-p.w/2).Top(-p.h/2).Size(p.w, p.h).PassThrough()
+            if p.tilt != 0 {
+                // The pose spins the piece in its plane, which this turns
+                // away: seen edge on as it spins, it tumbles. The burst
+                // moves it after.
+                e.Transform(ui.RotationX(p.tilt).Then(ui.Rotation(p.turn)))
+            }
+            e.AnimatePose(to, ui.Animation{Duration: b.life, Ease: b.ease})
+            if p.spin != 0 {
+                e.Children(func() {
+                    p.shapeBox(c).Size(p.w, p.h).PassThrough().AnimatePose(spin, linear)
+                })
+            }
+        }
+    })
+}
+
+// shapeBox builds what the piece looks like.
+func (p *piece) shapeBox(c *ui.Context) ui.Element {
+    switch p.shape.kind {
+    case circle:
+        return ui.Box(c).Radius(p.w / 2).Background(p.color)
+    case star:
+        return ui.Box(c).Draw(func(pt *ui.Painter, r ui.Rect) { pt.FillPath(starPath(r), p.color) })
+    case heart:
+        return ui.Box(c).Draw(func(pt *ui.Painter, r ui.Rect) { pt.FillPath(heartPath(r), p.color) })
+    case text:
+        return ui.Text(c, p.shape.text).FontSize(p.h).LineHeight(1).Center()
+    }
+    return ui.Box(c).Background(p.color)
+}
+
+// starPath is a five-pointed star filling r.
+func starPath(r ui.Rect) *ui.Path {
+    cx, cy := r.X+r.W/2, r.Y+r.H/2
+    outer := r.W / 2
+    inner := outer * 0.45
+    path := &ui.Path{}
+    for i := range 10 {
+        rad := outer
+        if i%2 == 1 {
+            rad = inner
+        }
+        a := -math.Pi/2 + float64(i)*math.Pi/5
+        x, y := cx+rad*float32(math.Cos(a)), cy+rad*float32(math.Sin(a))
+        if i == 0 {
+            path.MoveTo(x, y)
+        } else {
+            path.LineTo(x, y)
+        }
+    }
+    return path.Close()
+}
+
+// heartPath is a heart filling r.
+func heartPath(r ui.Rect) *ui.Path {
+    x, y, w, h := r.X, r.Y, r.W, r.H
+    return (&ui.Path{}).
+        MoveTo(x+w/2, y+h).
+        CubeTo(x-w*0.15, y+h*0.55, x+w*0.05, y-h*0.1, x+w/2, y+h*0.22).
+        CubeTo(x+w*0.95, y-h*0.1, x+w*1.15, y+h*0.55, x+w/2, y+h).
+        Close()
+}
+
+// Confetti throws confetti in native UI, as canvas-confetti does on a web
+// page: bursts of squares, circles, stars, hearts and emoji that fly out,
+// slow down, fall, tumble and fade.
+//
+//    go run ./examples/confetti
+//
+// Pick one of canvas-confetti's demos, or click the stage to throw a burst
+// of your own from the pointer. Each piece is three boxes posed one inside
+// the other (AnimatePose), as canvas-confetti adds up its motions: a burst
+// whose speed decays, along an easing of its own, a steady fall that fades
+// it, and a spin in a plane turned away in 3D (RotationX), which makes it
+// tumble. Poses move in frames that only paint, so hundreds of pieces fly
+// without building the view again.
+// package main
+
+import (
+    "log"
+
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui"
+)
+
+const windowW, windowH = 980, 700
+
+func main() {
+    s := newApp()
+    mygo.App.WhenReady(func() {
+        mygo.NewWindow(mygo.WindowOptions{
+            Title:   "Confetti",
+            Width:   windowW,
+            Height:  windowH,
+            Content: ui.View(s.view),
+        })
+    })
+    if err := mygo.App.Run(); err != nil {
+        log.Fatal(err)
+    }
+}

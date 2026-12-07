@@ -1,0 +1,999 @@
+// package main
+
+import (
+    "fmt"
+    "math/rand/v2"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// app is the window's state: the texture, and the draft in the composer.
+type app struct {
+    tex *texture
+    // draft is the composer's text, and typed what the texture last saw
+    // of it: typing keeps the wind blowing.
+    draft, typed string
+    // controls are where the controls were in the last frame, in the
+    // pane: a press there is theirs, and blows no ripple.
+    controls []ui.Rect
+}
+
+func newApp(seed uint32) *app {
+    return &app{tex: newTexture(seed, nil)}
+}
+
+func (s *app) view(c *ui.Context) {
+    t := c.Theme()
+    // While the desktop asks for less motion, the texture shows the wind
+    // as it stands.
+    s.tex.still = c.Preferences().ReduceMotion
+    if c.Shortcut(ui.Cmd, ui.KeyR) {
+        s.tex.reseed(rand.Uint32())
+    }
+    if s.draft != s.typed {
+        s.typed = s.draft
+        s.tex.wake()
+    }
+    w, _ := c.Size()
+
+    pane := ui.Column(c).Fill().AlignItems(ui.Center).Background(t.Background)
+    pane.Draw(func(p *ui.Painter, r ui.Rect) { s.tex.draw(p, r, t.Dark) })
+    // The pointer stirs the air wherever it is over the pane, but for the
+    // controls, which take it themselves.
+    pane.HandleInput(func(ev ui.InputEvent) bool {
+        switch ev.Kind {
+        case ui.InputPointerMove:
+            calm := s.tex.calm
+            s.tex.move(ev.X, ev.Y, time.Now())
+            // A frame, to wake the texture as it rests.
+            return calm
+        case ui.InputPointerDown:
+            if ev.Button == 0 && !s.onControl(ev.X, ev.Y) {
+                s.tex.tap(ev.X, ev.Y, time.Now())
+                return true
+            }
+        case ui.InputKeyDown:
+            s.tex.wake()
+        }
+        return false
+    })
+    pane.Children(func() {
+        // The card's middle lies where the texture is calmest, 45% down.
+        ui.Spacer(c).Grow(45)
+        ui.Column(c).Width(min(640, w-48)).Gap(12).Children(func() {
+            input := ui.TextInput(c.Key("draft"), &s.draft).Placeholder("Describe a task or ask a question").
+                Label("Task").Padding(14, 16).Radius(14).Background(t.Surface).
+                Shadow(0, 4, 18, 0, ui.Hex("#0000000f"))
+            s.controls = append(s.controls[:0], input.Bounds())
+            ui.Text(c, fmt.Sprintf("Move the pointer to warm the air, click to blow a ripple (every third a heart), %s for another wind.", shortcutLabel())).
+                FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+        })
+        ui.Spacer(c).Grow(55)
+        ui.Row(c).AlignSelf(ui.End).Padding(0, 14, 10, 0).Children(func() {
+            ui.Text(c, fmt.Sprintf("%s/%08x", s.tex.w.look, s.tex.w.seed)).FontSize(11).Font(family).TextColor(t.TextMuted)
+        })
+    })
+}
+
+// shortcutLabel returns how the platform writes the shortcut of another
+// wind.
+func shortcutLabel() string {
+    if ui.Cmd == ui.Super {
+        return "⌘R"
+    }
+    return "Ctrl+R"
+}
+
+// onControl reports whether (x, y) in the pane lies on a control.
+func (s *app) onControl(x, y float32) bool {
+    for _, r := range s.controls {
+        if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
+            return true
+        }
+    }
+    return false
+}
+
+// package main
+
+import (
+    "math"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// charset is the characters an atlas holds, ASCII's printable ones and a
+// middle dot, sixteen to a row.
+const charset = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·"
+
+// looks are the sets of characters a visit shows, each a sequence that a
+// cell steps through from a place of its own.
+var looks = []struct{ name, chars string }{
+    {"mixed", "ab0cAde1fEgh2iGjk3lHmn4oKpq5rMst6uRvw7xSyz8nT9eW"},
+    {"lettered", "abcd3efgRhijk7lmnAopqr0stuEvwxy5zaeKiou2gcS9"},
+    {"figured", "0a1b2C3d4e5F6g7h8i9J0k1m2N3p4q5R6s7t8U9v0w1X2y3z"},
+}
+
+// The glyphs: glyphSize DIPs, in a light weight on screens of 1.5 pixels
+// a DIP or more and a regular one on others, where a light stroke would
+// break up; in the system's monospaced font.
+const (
+    glyphSize   = 9
+    lightWeight = 300
+    family      = "ui-monospace, Menlo, Consolas, monospace"
+    // inkFrom is the coverage from which a pixel counts in a glyph's box.
+    inkFrom = 8
+)
+
+// atlas is the charset rasterized for cells of cellW×cellH pixels, white
+// on transparent, which glyphs.kage reads; each character's box, where
+// its coverage reaches inkFrom (left, top, right and bottom, in pixels of
+// its cell); and the characters the font does not draw a cell wide.
+type atlas struct {
+    cellW, cellH int
+    bitmap       *ui.Bitmap
+    boxes        [][4]float32
+    missing      []bool
+}
+
+// newAtlas rasterizes the charset for cells of cellW pixels at scale
+// pixels a DIP, as large as glyphSize allows in a cell with a pixel to
+// spare either side, its baseline placed to center the font's ascent and
+// descent, and each glyph centered as the zero's advance. It draws a frame
+// of its own (ui.Render), which must not happen within a window's.
+func newAtlas(cellW int, scale float32) *atlas {
+    cellH := 2 * cellW
+    weight := lightWeight
+    if scale < 1.5 {
+        weight += 100
+    }
+    ratio := float32(0.6)
+    if g := ui.Shape("0", ui.Font{Family: family, Size: 100, Weight: weight}); len(g) == 1 {
+        ratio = g[0].Advance / 100
+    }
+    px := min(float32(math.Round(float64(glyphSize*scale))), float32(math.Floor(float64(float32(cellW-2)/ratio))))
+    f := ui.Font{Family: family, Size: px / scale, Weight: weight, Antialiased: true}
+    m := f.Metrics()
+    base := float32(math.Round(float64((float32(cellH)-(m.Ascent+m.Descent)*scale)/2 + m.Ascent*scale)))
+    var zero float32
+    if g := ui.Shape("0", f); len(g) == 1 {
+        zero = g[0].Advance * scale
+    }
+    left := float32(math.Floor(float64((float32(cellW) - zero) / 2)))
+
+    chars := []rune(charset)
+    a := &atlas{cellW: cellW, cellH: cellH, boxes: make([][4]float32, len(chars)), missing: make([]bool, len(chars))}
+    shaped := make([][]ui.Glyph, len(chars))
+    for i, r := range chars {
+        g := ui.Shape(string(r), f)
+        if len(g) != 1 || abs(g[0].Advance*scale-zero) > 0.5 {
+            a.missing[i] = true
+            continue
+        }
+        shaped[i] = g
+    }
+    w, h := 16*cellW, (len(chars)+15)/16*cellH
+    sheet := ui.Render(func(c *ui.Context) {
+        c.Root().Background(ui.Transparent)
+        ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
+            for i, g := range shaped {
+                if g == nil {
+                    continue
+                }
+                x, y := float32(i%16*cellW), float32(i/16*cellH)
+                p.Clip(ui.Rect{X: x / scale, Y: y / scale, W: float32(cellW) / scale, H: float32(cellH) / scale}, 0, func() {
+                    p.Glyphs(g, (x+left)/scale, (y+base)/scale, ui.Hex("#ffffff"))
+                })
+            }
+        })
+    }, int(math.Ceil(float64(float32(w)/scale))), int(math.Ceil(float64(float32(h)/scale))), scale)
+    a.bitmap = ui.NewBitmap(sheet)
+
+    for i := range chars {
+        ox, oy := i%16*cellW, i/16*cellH
+        x0, y0, x1, y1 := cellW, cellH, -1, -1
+        for y := range cellH {
+            for x := range cellW {
+                sx, sy := ox+x, oy+y
+                if sx < sheet.Rect.Dx() && sy < sheet.Rect.Dy() && sheet.Pix[sy*sheet.Stride+4*sx+3] >= inkFrom {
+                    x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+                }
+            }
+        }
+        a.boxes[i] = [4]float32{float32(x0), float32(y0), float32(x1), float32(y1)}
+    }
+    return a
+}
+
+// sequence returns the characters of look that the atlas draws, as
+// indexes of charset.
+func (a *atlas) sequence(look string) []int {
+    chars := looks[0].chars
+    for _, l := range looks {
+        if l.name == look {
+            chars = l.chars
+        }
+    }
+    var seq []int
+    for _, r := range chars {
+        i := indexOf(r)
+        if i > 0 && !a.missing[i] {
+            seq = append(seq, i)
+        }
+    }
+    if len(seq) == 0 {
+        seq = append(seq, indexOf('.'))
+    }
+    return seq
+}
+
+func indexOf(r rune) int {
+    for i, c := range []rune(charset) {
+        if c == r {
+            return i
+        }
+    }
+    return -1
+}
+
+// package main
+
+// How the hand stirs the air: a click is a blow, whose front runs out
+// from the pointer, and a moving pointer warms the air along its path.
+const (
+    // tapLife and wakeLife are how long a blow and a stretch of the path
+    // last, in seconds.
+    tapLife, wakeLife = 3.6, 2.4
+    // maxTaps and maxWakes are how many of each the air keeps.
+    maxTaps, maxWakes = 6, 48
+    // stir and ripple are how hard the pointer's moves and clicks stir the
+    // air, and slowSpeed and fastSpeed the speeds of the pointer, in DIPs
+    // a second, between which a move goes from stirring nothing to
+    // stirring it all.
+    stir, ripple         = 1, 1
+    slowSpeed, fastSpeed = 60, 800
+    // A stretch of the path is laid once the pointer went minStep DIPs and
+    // minGap seconds from the last; a pause of restAfter seconds starts the
+    // path anew; the pointer's speed follows its moves over speedLag
+    // seconds.
+    minStep, minGap, restAfter, speedLag = 18, 0.035, 0.25, 0.08
+    // heartEvery is how many clicks make a heart, a blow that runs out as
+    // a heart rather than a circle.
+    heartEvery = 3
+)
+
+// blow is a click, or a stretch of the pointer's path: where, when and
+// how hard; and for a stretch, which way it runs, with half its length.
+type blow struct {
+    x, y, at, force float32
+    wayX, wayY      float32
+}
+
+// warmth is a stretch of the path as the air feels it now: its middle,
+// how warm, one over the square of how far that reaches, and which way
+// it runs (a unit vector) with half its length.
+type warmth struct {
+    x, y, heat, reach float32
+    dirX, dirY, half  float32
+}
+
+// hand is what the pointer did, in DIPs of the pane and seconds of the
+// texture's clock.
+type hand struct {
+    taps, wakes []blow
+    clicks      int
+    // The pointer as it last moved, and as it was where the last stretch
+    // ended; speed is its speed, smoothed.
+    last, from *blow
+    speed      float32
+    // As of the frame: its time, and the warmth of the path.
+    now  float32
+    warm []warmth
+}
+
+// move notes that the pointer moved to (x, y) at t. A pause starts the
+// path anew; the app's does too as the pointer leaves the pane, which
+// MyGo does not tell.
+func (h *hand) move(x, y, t float32) {
+    if h.last == nil || h.from == nil || t-h.last.at > restAfter {
+        h.last = &blow{x: x, y: y, at: t}
+        h.from, h.speed = h.last, 0
+        return
+    }
+    dt := max(t-h.last.at, 1.0/240)
+    h.speed += (hypot(x-h.last.x, y-h.last.y)/dt - h.speed) * min(1, dt/speedLag)
+    h.last = &blow{x: x, y: y, at: t}
+    l := hypot(x-h.from.x, y-h.from.y)
+    if l < minStep || t-h.from.at < minGap {
+        return
+    }
+    force := stir * smoothstep(0, 1, (h.speed-slowSpeed)/(fastSpeed-slowSpeed))
+    from := h.from
+    h.from = h.last
+    if force < 0.04 {
+        return
+    }
+    h.wakes = append(keepLast(h.wakes, maxWakes-1), blow{
+        x: (x + from.x) / 2, y: (y + from.y) / 2, at: t,
+        force: force * l / (l + 90),
+        wayX:  (x - from.x) / 2, wayY: (y - from.y) / 2,
+    })
+}
+
+// tap notes a click at (x, y) at t: every heartEvery-th is a heart.
+func (h *hand) tap(x, y, t float32) {
+    h.clicks++
+    force := float32(ripple)
+    if h.clicks%heartEvery == 0 {
+        force = -1.15 * ripple
+    }
+    h.taps = append(keepLast(h.taps, maxTaps-1), blow{x: x, y: y, at: t, force: force})
+}
+
+// busy reports whether a blow or a stretch of the path still stirs the
+// air at t; rippling whether a blow does.
+func (h *hand) busy(t float32) bool {
+    return h.rippling(t) || anyAfter(h.wakes, t-wakeLife)
+}
+
+func (h *hand) rippling(t float32) bool { return anyAfter(h.taps, t-tapLife) }
+
+// frame readies the hand for a frame at t: blows and stretches that died
+// down go, and each stretch's warmth is worked out, rising quickly and
+// falling slowly, reaching further as it ages, and weaker the older the
+// path behind it.
+func (h *hand) frame(t float32) {
+    h.now = t
+    h.taps = keepAfter(h.taps, t-tapLife)
+    h.wakes = keepAfter(h.wakes, t-wakeLife)
+    h.warm = h.warm[:0]
+    older := maxWakes - len(h.wakes)
+    for i, w := range h.wakes {
+        age := max(0, t-w.at)
+        heat := w.force * min(1, float32(i+1+older)/8) * (1 - exp(-age/0.05)) * exp(-age/0.65)
+        if heat < 0.002 {
+            continue
+        }
+        reach := 50 + 40*age
+        l := hypot(w.wayX, w.wayY)
+        d := l
+        if d == 0 {
+            d = 1
+        }
+        h.warm = append(h.warm, warmth{x: w.x, y: w.y, heat: heat, reach: 1 / (reach * reach), dirX: w.wayX / d, dirY: w.wayY / d, half: l})
+    }
+}
+
+func keepLast(b []blow, n int) []blow {
+    if len(b) > n {
+        b = append(b[:0], b[len(b)-n:]...)
+    }
+    return b
+}
+
+func keepAfter(b []blow, t float32) []blow {
+    out := b[:0]
+    for _, x := range b {
+        if x.at > t {
+            out = append(out, x)
+        }
+    }
+    return out
+}
+
+func anyAfter(b []blow, t float32) bool {
+    for _, x := range b {
+        if x.at > t {
+            return true
+        }
+    }
+    return false
+}
+
+// Wind is the texture behind the composer of the Claude desktop app's
+// Code tab, redrawn in native UI: a field of monospaced characters that a
+// wind lights in passing gusts, curling, streaked and thinning around the
+// content, while each character steps through a set of its own. Moving
+// the pointer warms the air along its path; a click blows a ripple out
+// from it, tinted, and every third click blows a heart.
+//
+//    go run ./examples/wind
+//
+// It draws as the app's WebGL does, with two shaders (package ui/shader)
+// in Go's syntax: wind.kage works out the wind at two samples a cell, a
+// pixel each of a canvas, and glyphs.kage lights each pixel of the
+// glyphs' ink, from an atlas the system's text engine rasterizes
+// (ui.Render), by the wind's samples around it, more where its edge faces
+// the wind. The CPU only moves the clock and the pointer's blows on, a few
+// hundred numbers a frame. Every visit has a wind of its own, picked by a
+// random seed; ⌘R (Ctrl+R) starts another.
+// After three minutes without input the wind settles and the texture
+// fades out, to come back at the next move.
+// package main
+
+import (
+    "log"
+    "math/rand/v2"
+
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui"
+)
+
+const windowW, windowH = 1100, 720
+
+func main() {
+    s := newApp(rand.Uint32())
+    mygo.App.WhenReady(func() {
+        win := mygo.NewWindow(mygo.WindowOptions{
+            Title:   "Wind",
+            Width:   windowW,
+            Height:  windowH,
+            Content: ui.View(s.view),
+        })
+        // The atlases are drawn between the window's frames.
+        s.tex.later = win.Update
+    })
+    if err := mygo.App.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+
+// package main
+
+import "math"
+
+// The texture's randomness on the CPU: PCG hashes of whole numbers and
+// value noise on them, as wind.kage computes them, for how far the wind
+// has carried its gusts, and the hash of the visit's seed that picks its
+// wind. The shaders compute the rest.
+
+// pcg hashes v, as PCG's RXS-M-XS output of one step from v.
+func pcg(v uint32) uint32 {
+    s := v*747796405 + 2891336453
+    w := ((s >> ((s >> 28) + 4)) ^ s) * 277803737
+    return (w >> 22) ^ w
+}
+
+// unit returns h as a fraction from 0 to 1, from its top 24 bits.
+func unit(h uint32) float32 { return float32(h>>8) * (1.0 / 16777216.0) }
+
+// quintic is the fade of the noises between lattice points, whose first
+// and second derivatives are 0 at both ends.
+func quintic(f float32) float32 { return f * f * f * (f*(f*6-15) + 10) }
+
+func mix(a, b, t float32) float32 { return a + (b-a)*t }
+
+func floor(v float32) float32 { return float32(math.Floor(float64(v))) }
+
+// lattice is a point of the noises' lattice: the hashes of its four rows
+// in its two layers, from which a corner's hash is its column's.
+type lattice struct {
+    x0, x1     uint32
+    a, b, c, d uint32
+    f          [3]float32
+    w          [3]float32
+}
+
+func (n *noises) lattice(x, y, z float32, salt uint32) lattice {
+    fx, fy, fz := floor(x), floor(y), floor(z)
+    ix, iy, iz := int32(fx), int32(fy), int32(fz)
+    z0 := pcg(uint32(iz) ^ n.seed ^ salt)
+    z1 := pcg(uint32(iz+1) ^ n.seed ^ salt)
+    y0, y1 := uint32(iy), uint32(iy+1)
+    l := lattice{x0: uint32(ix), x1: uint32(ix + 1), a: pcg(y0 ^ z0), b: pcg(y1 ^ z0), c: pcg(y0 ^ z1), d: pcg(y1 ^ z1)}
+    l.f = [3]float32{x - fx, y - fy, z - fz}
+    l.w = [3]float32{quintic(l.f[0]), quintic(l.f[1]), quintic(l.f[2])}
+    return l
+}
+
+// noises are the noises of a visit, hashed with its seed.
+type noises struct{ seed uint32 }
+
+// value is value noise from -1 to 1: a random value at each lattice
+// point, blended between them.
+func (n *noises) value(x, y, z float32, salt uint32) float32 {
+    l := n.lattice(x, y, z, salt)
+    v := func(h uint32) float32 { return unit(pcg(h))*2 - 1 }
+    return mix(
+        mix(mix(v(l.x0^l.a), v(l.x1^l.a), l.w[0]), mix(v(l.x0^l.b), v(l.x1^l.b), l.w[0]), l.w[1]),
+        mix(mix(v(l.x0^l.c), v(l.x1^l.c), l.w[0]), mix(v(l.x0^l.d), v(l.x1^l.d), l.w[0]), l.w[1]),
+        l.w[2])
+}
+
+// mix32 scrambles the bits of v, as the app's integer hash.
+func mix32(v uint32) uint32 {
+    v = (v ^ v>>16) * 569420461
+    v = (v ^ v>>15) * 1935289751
+    return v ^ v>>15
+}
+
+// random returns numbers from 0 to 1, a sequence of its own for each seed
+// and salt.
+func random(seed uint32, salt string) func() float64 {
+    n := mix32(seed)
+    for i := 0; i < len(salt); i++ {
+        n = mix32(n ^ uint32(salt[i]))
+    }
+    return func() float64 {
+        n += 0x9E3779B9
+        return float64(mix32(n)) / 4294967296
+    }
+}
+
+func smoothstep(e0, e1, x float32) float32 {
+    t := min(max((x-e0)/(e1-e0), 0), 1)
+    return t * t * (3 - 2*t)
+}
+
+func exp(v float32) float32 { return float32(math.Exp(float64(v))) }
+func cos(v float32) float32 { return float32(math.Cos(float64(v))) }
+func abs(v float32) float32 { return float32(math.Abs(float64(v))) }
+func hypot(x, y float32) float32 {
+    return float32(math.Hypot(float64(x), float64(y)))
+}
+
+// package main
+
+import (
+    _ "embed"
+    "math"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+    "github.com/egoist/mygo/ui/shader"
+)
+
+// The grid: cells cellSize DIPs wide and twice as high, at least minCols
+// by minRows of them, and no more than maxPixels pixels in all.
+const (
+    cellSize         = 6.5
+    minCols, minRows = 24, 8
+    maxPixels        = 21e6
+)
+
+// The clock: a frame every frameTime, or rippleTime while a click's blow
+// runs out; the wind blows for budget seconds after the last thing the
+// user did and settles over settleTime, gathers speed again over
+// resumeTime, and the texture comes in over revealTime seconds of wind
+// and fades in over fadeTime.
+const (
+    frameTime, rippleTime          = 40 * time.Millisecond, 10 * time.Millisecond
+    budget, settleTime, resumeTime = 180, 8, 3
+    revealTime                     = 4
+    fadeTime                       = 3 * time.Second
+    // strength is how strong the canvas shows: its light is drawn
+    // headroom times weaker, leaving room for the ripples' color above it.
+    strength, headroom = 0.26, 3
+)
+
+var (
+    // inkColor is the plain glyphs' color, glowLight and glowDark the
+    // ripples' on a light and a dark theme.
+    inkColor  = ui.Hex("#898781")
+    glowLight = [3]float32{0, 0.25, 1}
+    glowDark  = [3]float32{0.1, 0.68, 1}
+    // fadeEase is CSS's ease-out.
+    fadeEase = ui.CubicBezier(0, 0, 0.58, 1)
+)
+
+// grid is the cells of a pane: their size and count, and where the first
+// lies, in pixels; the grid is centered on the pane and overhangs it.
+type grid struct {
+    cellW, cellH, cols, rows int
+    left, top                int
+    scale                    float32
+}
+
+// gridOf returns the grid of a pane of w×h pixels at scale pixels a DIP,
+// or false for a pane too small for one.
+func gridOf(w, h int, scale float32) (grid, bool) {
+    if w <= 0 || h <= 0 || scale <= 0 {
+        return grid{}, false
+    }
+    cw := max(5, int(math.Round(cellSize*float64(scale))))
+    g := grid{cellW: cw, cellH: 2 * cw, scale: scale}
+    g.cols, g.rows = (w+cw-1)/cw, (h+2*cw-1)/(2*cw)
+    if g.cols < minCols || g.rows < minRows {
+        return grid{}, false
+    }
+    if k := float64(g.cols*g.cellW*g.rows*g.cellH) / maxPixels; k > 1 {
+        g.cols, g.rows = int(float64(g.cols)/math.Sqrt(k)), int(float64(g.rows)/math.Sqrt(k))
+    }
+    g.left = int(math.Round(float64(w-g.cols*g.cellW) / 2))
+    g.top = int(math.Round(float64(h-g.rows*g.cellH) / 2))
+    return g, true
+}
+
+// cellX and cellY return the middle of a cell's column and row in the
+// pane, in DIPs.
+func (g grid) cellX(cx int) float32 {
+    return (float32(g.left) + (float32(cx)+0.5)*float32(g.cellW)) / g.scale
+}
+func (g grid) cellY(cy int) float32 {
+    return (float32(g.top) + (float32(cy)+0.5)*float32(g.cellH)) / g.scale
+}
+
+// atlasKey is what an atlas is drawn for.
+type atlasKey struct {
+    cellW int
+    scale float32
+}
+
+// texture is the glyphs a pane shows, blown by a wind.
+type texture struct {
+    w      wind
+    recent []string // the looks of the last visits, latest first
+    // later runs a function outside the window's frames, where the
+    // atlases are drawn (ui.Render draws a frame of its own).
+    later   func(fn func())
+    atlases map[atlasKey]*atlas
+    asked   map[atlasKey]bool
+    hand    hand
+    // The clock: when the texture started, which the hand's times count
+    // from, its last frame, and when it first showed.
+    start, last, shown time.Time
+    // windTime is the wind's time; active the seconds the texture moved;
+    // revealFrom when it last began to come in, resumedAt when the wind
+    // last resumed, and until when it blows; calm that it has settled.
+    windTime, active             float64
+    revealFrom, resumedAt, until float64
+    energy                       float64
+    calm                         bool
+    // still draws a frame that does not move, while the desktop asks for
+    // less motion.
+    still bool
+    // soft draws the texture where the frame does not draw on a GPU too,
+    // for tests: the app shows none on software renderers.
+    soft bool
+    // The frame shown: the wind's field, drawn by wind.kage, one pixel a
+    // sample, and the uniforms of the shaders (windValues for wind.kage,
+    // glyphValues for glyphs.kage), for the grid drawn.
+    field                   *ui.Canvas
+    windValues, glyphValues map[string]any
+    drawn                   grid
+    // When the frame shown was worked out, on which theme and whether
+    // still; and whether the field is drawn for it.
+    rendered         time.Time
+    dark, stillDrawn bool
+    fieldDone        bool
+}
+
+// newTexture returns a texture blown by the wind of seed.
+func newTexture(seed uint32, later func(fn func())) *texture {
+    t := &texture{later: later, atlases: map[atlasKey]*atlas{}, asked: map[atlasKey]bool{}}
+    t.reseed(seed)
+    return t
+}
+
+// reseed starts a new visit, with the wind of seed, in a look the last
+// visits did not show.
+func (t *texture) reseed(seed uint32) {
+    look := pickLook(seed, t.recent)
+    t.recent = append([]string{look}, t.recent...)
+    if len(t.recent) > 3 {
+        t.recent = t.recent[:3]
+    }
+    t.w = newWind(seed, look)
+    t.windTime = float64(seed) / 4294967296 * 64
+    t.active, t.revealFrom, t.resumedAt, t.until = 0, 0, -resumeTime, budget
+    t.energy, t.calm = 1, false
+    t.last, t.shown = time.Time{}, time.Time{}
+    t.hand = hand{}
+}
+
+// pickLook returns the look of seed among those not in recent, or not the
+// latest of them.
+func pickLook(seed uint32, recent []string) string {
+    var fresh, notLast, all []string
+    for _, l := range looks {
+        all = append(all, l.name)
+        if !contains(recent, l.name) {
+            fresh = append(fresh, l.name)
+        }
+        if len(recent) == 0 || recent[0] != l.name {
+            notLast = append(notLast, l.name)
+        }
+    }
+    pick := all
+    if len(fresh) > 0 {
+        pick = fresh
+    } else if len(notLast) > 0 {
+        pick = notLast
+    }
+    return pick[int(random(seed, "look")()*float64(len(pick)))]
+}
+
+func contains(s []string, v string) bool {
+    for _, x := range s {
+        if x == v {
+            return true
+        }
+    }
+    return false
+}
+
+// clock returns the seconds since the texture started, as the hand counts
+// them.
+func (t *texture) clock(now time.Time) float32 {
+    if t.start.IsZero() {
+        t.start = now
+    }
+    return float32(now.Sub(t.start).Seconds())
+}
+
+// wake has the wind blow again for its whole budget, after the user did
+// something: settled, it comes in anew.
+func (t *texture) wake() {
+    if t.calm {
+        t.calm = false
+        t.revealFrom, t.resumedAt, t.until = t.active, t.active, t.active+budget
+        t.last = time.Time{}
+    } else if t.active < t.until {
+        t.until = t.active + budget
+    }
+}
+
+// move and tap note the pointer's moves and clicks at (x, y) in the pane,
+// in DIPs.
+func (t *texture) move(x, y float32, now time.Time) {
+    if t.still {
+        return
+    }
+    t.hand.move(x, y, t.clock(now))
+    t.wake()
+}
+
+func (t *texture) tap(x, y float32, now time.Time) {
+    if t.still {
+        return
+    }
+    t.hand.tap(x, y, t.clock(now))
+    t.wake()
+}
+
+// step moves the clock to now: the wind blows as long as its budget
+// lasts, then settles, the texture fading with it.
+func (t *texture) step(now time.Time) {
+    dt := 0.0
+    if !t.last.IsZero() {
+        dt = min(max(now.Sub(t.last).Seconds(), 0), 0.25)
+    }
+    t.last = now
+    t.active += dt
+    t.energy = 1 - smooth((t.active-t.until)/settleTime)
+    speed := smooth((t.active - t.resumedAt) / resumeTime)
+    t.windTime += dt * t.energy * speed
+}
+
+func smooth(v float64) float64 { return float64(smoothstep(0, 1, float32(v))) }
+
+// The shaders: the wind's field, and the glyphs it lights.
+var (
+    //go:embed wind.kage
+    windSource string
+    //go:embed glyphs.kage
+    glyphSource string
+
+    windShader  = shader.MustCompile(windSource)
+    glyphShader = shader.MustCompile(glyphSource)
+)
+
+// draw paints the texture in r, the pane, with p, moving it on when its
+// next frame is due: the shaders draw it, the wind's field into a canvas
+// of a pixel a sample, then the glyphs, which read it. Where the frame
+// does not draw on a GPU, it draws nothing, as the app shows no texture on
+// software renderers: there the shaders would take seconds a frame.
+func (t *texture) draw(p *ui.Painter, r ui.Rect, dark bool) {
+    if !p.Accelerated() && !t.soft {
+        return
+    }
+    scale := p.Scale()
+    g, ok := gridOf(int(math.Round(float64(r.W*scale))), int(math.Round(float64(r.H*scale))), scale)
+    if !ok {
+        return
+    }
+    key := atlasKey{g.cellW, scale}
+    a := t.atlases[key]
+    if a == nil {
+        if !t.asked[key] && t.later != nil {
+            t.asked[key] = true
+            t.later(func() { t.atlases[key] = newAtlas(key.cellW, key.scale) })
+        }
+        // Until the window can run it, ask again.
+        if t.later == nil {
+            p.After(frameTime)
+        }
+        return
+    }
+    now := p.Now()
+    moving := !t.still && !t.calm
+    // A frame may paint this more than once, and other repaints do too, as
+    // the caret blinks: the texture moves on at its own pace.
+    due := t.windValues == nil || g != t.drawn || dark != t.dark || t.still != t.stillDrawn || t.shown.IsZero() ||
+        !now.Equal(t.rendered) && (moving && now.Sub(t.last) >= t.interval(now)/2 ||
+            now.Sub(t.shown) < fadeTime+frameTime)
+    if due {
+        if t.shown.IsZero() {
+            t.shown = now
+        }
+        if moving {
+            t.step(now)
+        }
+        t.uniforms(g, a, r, dark, now)
+        t.rendered, t.dark, t.stillDrawn, t.drawn, t.fieldDone = now, dark, t.still, g, false
+        if moving && t.energy == 0 && !t.hand.busy(t.clock(now)) {
+            t.calm = true
+        }
+    }
+
+    if w, h := g.cols, 2*g.rows; t.field == nil || !sameSize(t.field, w, h) {
+        t.field, t.fieldDone = ui.NewCanvas(w, h), false
+    }
+    if !t.fieldDone {
+        t.fieldDone = true
+        w, h := t.field.Size()
+        t.field.Draw(p, func(cp *ui.Painter) {
+            windShader.Draw(cp, ui.Rect{W: float32(w), H: float32(h)}, shader.Options{Uniforms: t.windValues})
+        })
+    }
+    k := 1 / scale
+    dst := ui.Rect{X: r.X + float32(g.left)*k, Y: r.Y + float32(g.top)*k, W: float32(g.cols*g.cellW) * k, H: float32(g.rows*g.cellH) * k}
+    p.Clip(r, 0, func() {
+        glyphShader.Draw(p, dst, shader.Options{Uniforms: t.glyphValues, Images: [4]*ui.Bitmap{t.field.Bitmap(), a.bitmap}})
+    })
+
+    switch {
+    case !t.still && !t.calm:
+        p.After(t.interval(now))
+    case now.Sub(t.shown) < fadeTime:
+        p.After(frameTime)
+    }
+}
+
+func sameSize(c *ui.Canvas, w, h int) bool {
+    cw, ch := c.Size()
+    return cw == w && ch == h
+}
+
+// interval returns the time between frames at now.
+func (t *texture) interval(now time.Time) time.Duration {
+    if t.hand.rippling(t.clock(now)) {
+        return rippleTime
+    }
+    return frameTime
+}
+
+// uniforms works out the shaders' uniforms for a frame of grid g in pane
+// r, at now: the wind's time and its reveal, the hand's blows, and the
+// light, as the app's vertex shaders and its code around them do.
+func (t *texture) uniforms(g grid, a *atlas, r ui.Rect, dark bool, now time.Time) {
+    reveal := smooth((t.active-t.revealFrom)/revealTime) * t.energy
+    if t.still {
+        reveal = 1
+        t.hand = hand{}
+    }
+    h := &t.hand
+    h.frame(t.clock(now))
+    k := 1 / g.scale
+    wt := float32(t.windTime)
+    cw, ch := float32(g.cols*g.cellW)*k, float32(g.rows*g.cellH)*k
+
+    taps := make([]float32, 0, 4*maxTaps)
+    for _, tp := range h.taps {
+        taps = append(taps, tp.x, tp.y, tp.at, tp.force)
+    }
+    wakes := make([]float32, 0, 4*maxWakes)
+    ways := make([]float32, 0, 4*maxWakes)
+    for _, w := range h.warm {
+        wakes = append(wakes, w.x, w.y, w.heat, w.reach)
+        ways = append(ways, w.dirX, w.dirY, w.half, 0)
+    }
+    t.windValues = map[string]any{
+        "Seed":       t.w.seed,
+        "Time":       wt,
+        "Reveal":     float32(reveal),
+        "Heading":    []float32{cos(t.w.heading), float32(math.Sin(float64(t.w.heading)))},
+        "Carried":    t.w.carried(wt),
+        "Span":       t.w.span(cw, ch),
+        "GustLength": t.w.gustLength,
+        "GustWidth":  t.w.gustWidth,
+        "Bend":       t.w.bend,
+        "BendScale":  t.w.bendScale,
+        "PaneSize":   []float32{r.W, r.H},
+        "Origin":     []float32{float32(g.left) * k, float32(g.top) * k},
+        "Step":       []float32{float32(g.cellW) * k, float32(g.cellH) * k / 2},
+        "Now":        h.now,
+        "TapCount":   len(h.taps),
+        "Taps":       taps,
+        "WakeCount":  len(h.warm),
+        "Wakes":      wakes,
+        "Ways":       ways,
+    }
+
+    seq := a.sequence(t.w.look)
+    boxes := make([]float32, 0, 4*len(seq))
+    for _, c := range seq {
+        b := a.boxes[c]
+        boxes = append(boxes, b[:]...)
+    }
+    glow := glowLight
+    if dark {
+        glow = glowDark
+    }
+    // The canvas shows headroom times as strong as its plain light, and
+    // fades in with the pane holding it, both over fadeTime.
+    fade := float32(1)
+    if since := now.Sub(t.shown); since < fadeTime {
+        e := fadeEase(float32(since) / float32(fadeTime))
+        fade = e * e
+    }
+    t.glyphValues = map[string]any{
+        "Seed":     t.w.seed,
+        "Time":     wt,
+        "Grid":     []float32{float32(g.cellW), float32(g.cellH), float32(g.cols), float32(g.rows)},
+        "Cells":    []float32{g.cellX(0), g.cellY(0), float32(g.cellW) * k, float32(g.cellH) * k},
+        "Seq":      seq,
+        "SeqLen":   len(seq),
+        "Boxes":    boxes,
+        "Now":      h.now,
+        "TapCount": len(h.taps),
+        "Taps":     taps,
+        "Ink":      []float32{float32(inkColor.R) / 255, float32(inkColor.G) / 255, float32(inkColor.B) / 255},
+        "InkAlpha": float32(inkColor.A) / 255,
+        "Glow":     glow[:],
+        "Opacity":  min(1, strength*headroom) * fade,
+    }
+}
+
+// package main
+
+import "math"
+
+// wind is a visit's wind, which its seed picks: its look, the set of
+// characters it shows; the heading it blows toward, in radians with y
+// down; its speed, in DIPs a second; the length and width of a gust; and
+// how far its path bends, and the size of a bend.
+type wind struct {
+    seed                                                   uint32
+    look                                                   string
+    heading, speed, gustLength, gustWidth, bend, bendScale float32
+}
+
+// newWind returns the wind of seed, with look.
+func newWind(seed uint32, look string) wind {
+    next := random(seed, "wind")
+    between := func(lo, hi float32) float32 { return lo + (hi-lo)*float32(next()) }
+    w := wind{seed: seed, look: look, heading: headingOf(next())}
+    w.speed = between(42, 64)
+    w.gustLength = between(380, 560)
+    w.gustWidth = between(120, 190)
+    w.bend = between(60, 110)
+    w.bendScale = between(300, 440)
+    return w
+}
+
+// headingOf returns the heading of a fraction e: across the pane and down
+// it, from 18° to 42° below the horizontal, rightward for e below 0.5 and
+// leftward above.
+func headingOf(e float64) float32 {
+    lo := math.Pi / 10
+    a := lo + (math.Pi/4.3-lo)*math.Mod(e*2, 1)
+    if e < 0.5 {
+        return float32(a)
+    }
+    return float32(math.Pi - a)
+}
+
+// carried returns how far the wind has carried its gusts by its time,
+// surging and slackening as it goes, and span the span of its long
+// swells over a canvas of w×h DIPs, about one to it: what the app's
+// vertex shader computes, once a frame.
+func (w *wind) carried(time float32) float32 {
+    n := noises{seed: w.seed}
+    return w.speed * (time + n.value(time*0.09, 3.7, 0, 0x58))
+}
+
+func (w *wind) span(cw, ch float32) float32 {
+    return 0.58 * (abs(cos(w.heading))*cw + abs(float32(math.Sin(float64(w.heading))))*ch)
+}

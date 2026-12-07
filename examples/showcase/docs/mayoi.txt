@@ -1,0 +1,2235 @@
+// package main
+
+import (
+    "image"
+    "image/color"
+    "math"
+    "math/rand/v2"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// The sheet is 8×8 cells of 16 pixels, drawn here pixel by pixel so that
+// the example needs no files.
+const cell = 16
+
+// Cells of the sheet.
+const (
+    cPave = iota
+    cPave2
+    cPetals
+    cPetals2
+    cCrack
+    cGrate
+    _
+    _
+    cMember // 2 frames for each bandmate, in the band's order
+)
+
+const (
+    cStatic = cMember + 2*memberCount + iota*2 // 2 frames each
+    cCrow
+    cShadow
+)
+
+const (
+    cNote = cShadow + 2 + iota
+    cPick
+    cStone // 3 kinds, by value
+    _
+    _
+    cBandaid
+    cBandaidEmpty
+    cPuff // 3 frames
+    _
+    _
+    cMic
+    cMetronome
+    cGuitar
+    cBassIcon
+    cDrum
+    cShoe
+    cStoneIcon
+)
+
+func rgb(hex uint32) color.RGBA {
+    return color.RGBA{uint8(hex >> 16), uint8(hex >> 8), uint8(hex), 255}
+}
+
+// canvas draws into one cell of the sheet.
+type canvas struct {
+    img    *image.RGBA
+    ox, oy int
+}
+
+func at(img *image.RGBA, i int) canvas { return canvas{img, i % 8 * cell, i / 8 * cell} }
+
+func (c canvas) px(x, y int, col color.RGBA) {
+    if x >= 0 && y >= 0 && x < cell && y < cell {
+        c.img.SetRGBA(c.ox+x, c.oy+y, col)
+    }
+}
+
+// rows draws pixel art given as rows of characters, each a color of pal;
+// spaces are transparent.
+func (c canvas) rows(pal map[byte]color.RGBA, art ...string) {
+    for y, row := range art {
+        for x := 0; x < len(row); x++ {
+            if col, ok := pal[row[x]]; ok {
+                c.px(x, y, col)
+            }
+        }
+    }
+}
+
+var shadowColor = color.RGBA{0, 0, 0, 80}
+
+// sheet draws the sheet.
+func sheet() *image.RGBA {
+    img := image.NewRGBA(image.Rect(0, 0, 8*cell, 8*cell))
+    ground(img)
+    band(img)
+    fright(img)
+    things(img)
+    return img
+}
+
+// ground draws the street at night: paving stones, sakura petals, a crack
+// and a drain.
+func ground(img *image.RGBA) {
+    rng := rand.New(rand.NewPCG(4, 2))
+    base, mortar, light := rgb(0x353b52), rgb(0x272c3f), rgb(0x3f465f)
+    pave := func(i, n int) canvas {
+        c := at(img, i)
+        for y := range cell {
+            for x := range cell {
+                col := base
+                // Bricks of 8×8, every other row offset by half.
+                off := 0
+                if y >= 8 {
+                    off = 4
+                }
+                if y%8 == 0 || (x+off)%8 == 0 {
+                    col = mortar
+                } else if y%8 == 1 || (x+off)%8 == 1 {
+                    col = light
+                }
+                c.px(x, y, col)
+            }
+        }
+        for range n {
+            c.px(rng.IntN(cell), rng.IntN(cell), mortar)
+        }
+        return c
+    }
+    pave(cPave, 4)
+    pave(cPave2, 12)
+    pal := map[byte]color.RGBA{'p': rgb(0xf6b8cf), 'P': rgb(0xe48aae), 'w': rgb(0xffe4ee),
+        'm': mortar, 'g': rgb(0x1b1f2d), 'G': rgb(0x4a5170)}
+    pave(cPetals, 4).rows(pal,
+        "",
+        "   pP           ",
+        "   Pp       wp  ",
+        "            pP  ",
+        "",
+        "       pw       ",
+        "       Pp       ",
+        "",
+        "",
+        "  wp            ",
+        "  pP      pP    ",
+        "          Pw    ",
+        "",
+        "      pP        ",
+        "      PP        ",
+    )
+    pave(cPetals2, 6).rows(pal,
+        "",
+        "",
+        "         pw     ",
+        "         Pp     ",
+        "",
+        "   pP           ",
+        "   pp           ",
+        "",
+        "            pP  ",
+        "            wP  ",
+    )
+    pave(cCrack, 4).rows(pal,
+        "",
+        "",
+        "     m          ",
+        "      m         ",
+        "      mm        ",
+        "        m       ",
+        "        m m     ",
+        "         m      ",
+        "         m      ",
+        "          m     ",
+    )
+    pave(cGrate, 2).rows(pal,
+        "",
+        "",
+        "",
+        "   GGGGGGGGGG   ",
+        "   GgGgGgGgGG   ",
+        "   GgGgGgGgGG   ",
+        "   GgGgGgGgGG   ",
+        "   GgGgGgGgGG   ",
+        "   GgGgGgGgGG   ",
+        "   GGGGGGGGGG   ",
+    )
+}
+
+// A look is how a bandmate looks: their hair and eyes, the hair's shape
+// above and beside the body, and what they hold.
+type look struct {
+    hair, hairDark, eye, eye2 uint32
+    head                      []string // rows 0 to 8
+    sides                     []string // hair beside the body, rows 9 on
+    item                      []string // what they hold, rows 8 on
+    itemPal                   map[byte]uint32
+}
+
+var looks = [memberCount]look{
+    vocalist: {
+        hair: 0x93a9cc, hairDark: 0x6d83aa, eye: 0xd9a441,
+        head: []string{
+            "",
+            "     HHHHHH     ",
+            "    HHHHHHHH    ",
+            "   HHHHHHHHHH   ",
+            "   HHHHHHHHHH   ",
+            "   HhkkkkkkhH   ",
+            "   HkekkkkEkH   ",
+            "   Hkkkkkkkkh   ",
+            "   hH kkkk Hh   ",
+        },
+        sides:   []string{"   h        h   "},
+        item:    []string{"             M  ", "             m  ", "            km  "},
+        itemPal: map[byte]uint32{'M': 0xd9dde8, 'm': 0x3a3f55},
+    },
+    guitarist: {
+        hair: 0xf3a5c4, hairDark: 0xd47ea2, eye: 0x6aa86e,
+        head: []string{
+            "",
+            "     HHHHHH     ",
+            "    HHHHHHHH    ",
+            "   HHHHHHHHHH   ",
+            "  HHHHHHHHHHHH  ",
+            "  HHhkkkkkkhHH  ",
+            "  HHkekkkkEkHH  ",
+            "  HHkkkkkkkkHH  ",
+            "  HH  kkkk  HH  ",
+        },
+        sides: []string{"  HH        HH  ", "  HH        HH  ", "  hH        Hh  ", "   h        h   "},
+        item: []string{
+            "              l ",
+            "             l  ",
+            "            l   ",
+            "        GGGl    ",
+            "       GGGGGG   ",
+            "        GGGG    ",
+        },
+        itemPal: map[byte]uint32{'G': 0xe0465e, 'l': 0x8f563b},
+    },
+    bassist: {
+        hair: 0xd2a679, hairDark: 0xa97f54, eye: 0x4a8fd6,
+        head: []string{
+            "",
+            "     HHHHHH     ",
+            "    HHHHHHHH    ",
+            "   HHHHHHHHHH   ",
+            "  HHHHHHHHHHHH  ",
+            "  HHHHkkkkkkHH  ",
+            "  HHkekkkkEkHH  ",
+            "  HHkkkkkkkkHH  ",
+            "  HHH kkkk HHH  ",
+        },
+        sides: []string{"  HHH      HHH  ", "  HHH      HHH  ", "  hHH      HHh  ", "  hH        Hh  "},
+        item: []string{
+            "               l",
+            "              l ",
+            "             l  ",
+            "            l   ",
+            "       BBBBl    ",
+            "      BBBBBBB   ",
+            "       BBBBB    ",
+        },
+        itemPal: map[byte]uint32{'B': 0x7b4a8f, 'l': 0x5c3a24},
+    },
+    lead: {
+        hair: 0xe6e9f0, hairDark: 0xa9b0c3, eye: 0xf2c94c, eye2: 0x56a0d3,
+        head: []string{
+            "   h        h   ",
+            "   Hh HHHH hH   ",
+            "   HHHHHHHHHH   ",
+            "  HHHHHHHHHHHH  ",
+            "  HHhHHHHHHhHH  ",
+            "  HhkkkkkkkkhH  ",
+            "  HHkekkkkEkHH  ",
+            "  hHkkkkkkkkHh  ",
+            "  hh  kkkk  hh  ",
+        },
+        sides: []string{"  hh        hh  "},
+        item: []string{
+            "              l ",
+            "             l  ",
+            "            l   ",
+            "        TTTl    ",
+            "       TTTTTT   ",
+            "        TTTT    ",
+        },
+        itemPal: map[byte]uint32{'T': 0x3fc2b5, 'l': 0xe8e2d0},
+    },
+    drummer: {
+        hair: 0x3c4170, hairDark: 0x272a4a, eye: 0xa05ad6,
+        head: []string{
+            "",
+            "    HHHHHHHH    ",
+            "   HHHHHHHHHH   ",
+            "   HHHHHHHHHH   ",
+            "   HHHHHHHHHH   ",
+            "   HHkkkkkkHH   ",
+            "   HkeekkEEkH   ",
+            "   HkkkkkkkkH   ",
+            "   HH kkkk HH   ",
+        },
+        sides:   []string{"   HH      HH   ", "   HH      HH   ", "   hH      Hh   ", "   hh      hh   "},
+        item:    []string{"  d          d  ", "   d        d   ", "    d      d    "},
+        itemPal: map[byte]uint32{'d': 0xe6c48f},
+    },
+}
+
+// band draws the bandmates in their school uniforms, standing and
+// stepping, facing right.
+func band(img *image.RGBA) {
+    body := []string{
+        "   kNWWrrWWNk   ",
+        "   kNWWWWWWNk   ",
+        "    NNNNNNNN    ",
+        "    NnNNNNnN    ",
+    }
+    legs := [2][]string{
+        {"     ss  ss     ", "     bb  bb     ", "    SSSSSSSS    "},
+        {"    ss    ss    ", "    bb    bb    ", "    SSSSSSSS    "},
+    }
+    for m, l := range looks {
+        eye2 := l.eye2
+        if eye2 == 0 {
+            eye2 = l.eye
+        }
+        pal := map[byte]color.RGBA{
+            'H': rgb(l.hair), 'h': rgb(l.hairDark), 'e': rgb(l.eye), 'E': rgb(eye2),
+            'k': rgb(0xf6d5bd), 'W': rgb(0xf4f4f8), 'N': rgb(0x2b3557), 'n': rgb(0x232b47),
+            'r': rgb(0xd94a5a), 's': rgb(0x232b47), 'b': rgb(0x3a2a30), 'S': shadowColor,
+        }
+        for name, hex := range l.itemPal {
+            pal[name] = rgb(hex)
+        }
+        for f := range 2 {
+            c := at(img, cMember+m*2+f)
+            c.rows(pal, append(append(append([]string{}, l.head...), body...), legs[f]...)...)
+            c.rows(pal, append(make([]string, 9), l.sides...)...)
+            c.rows(pal, append(make([]string, 8), l.item...)...)
+        }
+    }
+}
+
+// fright draws stage fright, two frames each: static, a crow and a
+// shadow.
+func fright(img *image.RGBA) {
+    rng := rand.New(rand.NewPCG(8, 8))
+    grays := []color.RGBA{rgb(0x8a86a8), rgb(0x6b6788), rgb(0xb2aed0), rgb(0x4d4a66)}
+    white, black := rgb(0xffffff), rgb(0x16141f)
+    for f := range 2 {
+        c := at(img, cStatic+f)
+        r := 5.6 + float64(f)*0.6
+        for y := range cell {
+            for x := range cell {
+                dx, dy := float64(x)-7.5, (float64(y)-9.5)*(1.1-float64(f)*0.15)
+                jag := 0.8 * math.Sin(math.Atan2(dy, dx)*7+float64(f)*2)
+                if math.Hypot(dx, dy) < r+jag {
+                    c.px(x, y, grays[rng.IntN(len(grays))])
+                }
+            }
+        }
+        c.rows(map[byte]color.RGBA{'w': white, 'e': black, 'S': shadowColor},
+            "", "", "", "", "", "", "", "",
+            "     we  we     ",
+            "     ee  ee     ",
+            "", "", "", "", "",
+            "   SSSSSSSSSS   ",
+        )
+    }
+    pal := map[byte]color.RGBA{
+        'b': rgb(0x1e1c2b), 'B': rgb(0x34304a), 'y': rgb(0xffd95a), 'o': rgb(0xf2a03d),
+        'd': rgb(0x120f1c), 'D': rgb(0x2a2340), 'r': rgb(0xff4d6a), 'S': shadowColor,
+    }
+    at(img, cCrow).rows(pal,
+        "", "",
+        " B            B ",
+        " BB          BB ",
+        " bBB  bbb   BBb ",
+        "  bbBbbbybbBbb  ",
+        "   bbbbbbbbbboo ",
+        "     bbbbbb     ",
+        "      b  b      ",
+        "", "", "", "", "",
+        "     SSSSSS     ",
+    )
+    at(img, cCrow+1).rows(pal,
+        "", "", "", "",
+        "      bbb       ",
+        "     bbbybb     ",
+        "  BBbbbbbbbboo  ",
+        " BbbbbbbbbbbbB  ",
+        " Bbb   b  b  bB ",
+        " B            B ",
+        "", "", "", "",
+        "     SSSSSS     ",
+    )
+    hood := []string{
+        "",
+        "      DDDD      ",
+        "     DddddD     ",
+        "    DddddddD    ",
+        "    DdrddrdD    ",
+        "    DddddddD    ",
+        "    DddddddD    ",
+        "   DdddddddD    ",
+        "   DddddddddD   ",
+        "   DddddddddD   ",
+        "  DdddddddddD   ",
+        "  DddddddddddD  ",
+    }
+    at(img, cShadow).rows(pal, append(append([]string{}, hood...), "  Dd dd dd dD   ", "   d  d  d  d   ", "", "    SSSSSSSS    ")...)
+    at(img, cShadow+1).rows(pal, append(append([]string{}, hood...), "  dD dd dd Dd   ", "  d  d  d  d    ", "", "    SSSSSSSS    ")...)
+}
+
+// things draws the note, the pick, stones, band-aids, the puff and the
+// upgrades' icons.
+func things(img *image.RGBA) {
+    pal := map[byte]color.RGBA{
+        'o': rgb(0x9ff0ff), 'O': rgb(0xffffff), 'c': rgb(0x3aa7e0),
+        't': rgb(0x3fc2b5), 'T': rgb(0x2a8a80),
+        'g': rgb(0x9a9cab), 'G': rgb(0x6d6f80), 'b': rgb(0x8fb4e8), 'B': rgb(0x5b7fb8),
+        'p': rgb(0xf6b8cf), 'P': rgb(0xd47ea2),
+        'a': rgb(0xe8b98f), 'A': rgb(0xc9926a), 'w': rgb(0xfff6e0), 'k': rgb(0x3b3550), 'K': rgb(0x2a2540),
+        'm': rgb(0xd9dde8), 'M': rgb(0x3a3f55), 'y': rgb(0xffd95a), 'r': rgb(0xe0465e), 'l': rgb(0x8f563b),
+        'v': rgb(0x7b4a8f), 'd': rgb(0xe6c48f), 'n': rgb(0x2b3557), 'W': rgb(0xd8dde8),
+    }
+    at(img, cNote).rows(pal,
+        "", "",
+        "        ooo     ",
+        "        oOoo    ",
+        "        o  oo   ",
+        "        o   o   ",
+        "        o       ",
+        "        o       ",
+        "        o       ",
+        "     oooo       ",
+        "    oOOOo       ",
+        "    ooooo       ",
+        "     ooo        ",
+    )
+    at(img, cPick).rows(pal,
+        "", "", "",
+        "   TTTTTTTTTT   ",
+        "   TttttttttT   ",
+        "   TtOttttttT   ",
+        "    TttttttT    ",
+        "    TttttttT    ",
+        "     TttttT     ",
+        "     TttttT     ",
+        "      TttT      ",
+        "       TT       ",
+    )
+    stone := func(i int, light, dark byte) {
+        p := map[byte]color.RGBA{'l': pal[light], 'L': pal[dark], 'O': pal['O']}
+        at(img, i).rows(p,
+            "", "", "", "", "", "",
+            "      llll      ",
+            "     lOllll     ",
+            "    llllllLL    ",
+            "    lllllLLL    ",
+            "     LLLLLL     ",
+        )
+    }
+    stone(cStone, 'g', 'G')
+    stone(cStone+1, 'b', 'B')
+    stone(cStone+2, 'p', 'P')
+    bandaid := []string{
+        "", "", "", "",
+        "   aaaaaaaaaa   ",
+        "  aaaawwwwaaaa  ",
+        "  aAaawAAwaaAa  ",
+        "  aaaawAAwaaaa  ",
+        "  aAaawwwwaaAa  ",
+        "   aaaaaaaaaa   ",
+    }
+    at(img, cBandaid).rows(pal, bandaid...)
+    at(img, cBandaidEmpty).rows(map[byte]color.RGBA{'a': pal['k'], 'A': pal['K'], 'w': pal['K']}, bandaid...)
+    for f := range 3 {
+        c := at(img, cPuff+f)
+        r := 3 + f*2
+        for y := -r; y <= r; y++ {
+            for x := -r; x <= r; x++ {
+                d := x*x + y*y
+                if d <= r*r && (f == 0 || d >= (r-2)*(r-2)) {
+                    c.px(8+x, 8+y, pal['w'])
+                }
+            }
+        }
+    }
+    at(img, cMic).rows(pal,
+        "",
+        "      mmmm      ",
+        "     mWmWmm     ",
+        "     mmWmWm     ",
+        "     mWmWmm     ",
+        "      mmmm      ",
+        "       MM       ",
+        "       MM       ",
+        "       MM       ",
+        "       MM       ",
+        "       MM       ",
+        "       MM       ",
+        "      MMMM      ",
+    )
+    at(img, cMetronome).rows(pal,
+        "",
+        "       ll       ",
+        "       ll   y   ",
+        "      llll y    ",
+        "      llllyl    ",
+        "     lllllyl    ",
+        "     llllylll   ",
+        "    lllllllll   ",
+        "    llllyyllll  ",
+        "   llllllllllll ",
+        "   AAAAAAAAAAAA ",
+    )
+    at(img, cGuitar).rows(pal,
+        "             ll ",
+        "            ll  ",
+        "           l    ",
+        "          l     ",
+        "         l      ",
+        "    rrr l       ",
+        "   rrrrrl       ",
+        "  rrrrkrr       ",
+        "  rrrkkrrr      ",
+        "   rrrrrrrr     ",
+        "  rrrrrrrr      ",
+        "  rrrrrrr       ",
+        "   rrrrr        ",
+    )
+    at(img, cBassIcon).rows(pal,
+        "              ll",
+        "             ll ",
+        "            l   ",
+        "           l    ",
+        "          l     ",
+        "         l      ",
+        "    vvv l       ",
+        "   vvvvvl       ",
+        "  vvvvkvv       ",
+        "  vvvkkvvv      ",
+        "   vvvvvvvv     ",
+        "  vvvvvvvvv     ",
+        "  vvvvvvvv      ",
+        "   vvvvvv       ",
+    )
+    at(img, cDrum).rows(pal,
+        " d            d ",
+        "  d          d  ",
+        "   d        d   ",
+        "    WWWWWWWW    ",
+        "  WWWWWWWWWWWW  ",
+        "  rWWWWWWWWWWr  ",
+        "  rrrrrrrrrrrr  ",
+        "  ryrrryrrryrr  ",
+        "  rrryrrryrrrr  ",
+        "  rrrrrrrrrrrr  ",
+        "  rrrrrrrrrrrr  ",
+        "   yyyyyyyyyy   ",
+    )
+    at(img, cShoe).rows(pal,
+        "", "", "", "",
+        "     nnnnn      ",
+        "     nWnWn      ",
+        "     nnnnn      ",
+        "     nnnnnnn    ",
+        "    nnnnnnnnnn  ",
+        "    WWWWWWWWWW  ",
+    )
+    at(img, cStoneIcon).rows(pal,
+        "",
+        "            y   ",
+        "           yyy  ",
+        "            y   ",
+        "",
+        "     bbbbb      ",
+        "    bObbbbb     ",
+        "   bbbbbbbBB    ",
+        "   bbbbbbBBB  y ",
+        "    BBBBBBB     ",
+        "",
+        "  gggg    pppp  ",
+        " gOgggG  pOpppP ",
+        "  GGGG    PPPP  ",
+    )
+}
+
+// art is the sheet, as a bitmap of pixel art.
+type art struct{ sheet *ui.Bitmap }
+
+func newArt() art { return art{ui.NewBitmap(sheet()).Pixelated()} }
+
+func src(i int) ui.Rect {
+    return ui.Rect{X: float32(i % 8 * cell), Y: float32(i / 8 * cell), W: cell, H: cell}
+}
+
+// draw draws cell i into dst, flipped and tinted as asked.
+func (a art) draw(p *ui.Painter, i int, dst ui.Rect, o ui.ImageOptions) {
+    p.ImageRegion(a.sheet, src(i), dst, o)
+}
+
+// Mayoi is a little survivor game in native UI, a fan game after the
+// anime BanG Dream! It's MyGO!!!!!, whose band MyGo is named after.
+// Tomori, lost, holds out on a street at night against stage fright
+// (static, crows and shadows) for as long as she can. She sings on her
+// own, at the nearest of it; the player walks her and picks up the stones
+// it leaves, which she collects, and at each level chooses one of three
+// upgrades. Four bring a bandmate, who joins, follows her and plays their
+// part of the music: Anon on guitar, Soyo on bass, Rāna on lead and Taki
+// on drums.
+//
+// The game plugin runs it, in fixed steps (game.View), and its camera
+// follows Tomori (game.Camera), shaking when she is hit. Everything it
+// draws and plays is made by its code: pixel art in a pixelated sheet,
+// drawn with Painter.ImageRegion, and sounds and an original lo-fi tune
+// synthesized for package audio. The website's page of the game plugin
+// plays it.
+//
+//    go run ./examples/mayoi
+//    go run ./cmd/mygo dev -web examples/mayoi
+//
+// Arrows or WASD walk, Esc pauses and M plays or stops the music; at a
+// level, 1 2 3, a click, or the arrows and Space choose. With a gamepad:
+// the left stick or the d-pad walks, A chooses, Start pauses.
+// package main
+
+import (
+    "cmp"
+    "fmt"
+    "log"
+    "math"
+    "math/rand/v2"
+    "slices"
+    "strings"
+
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/plugins/game"
+    "github.com/egoist/mygo/plugins/game/gamepad"
+    "github.com/egoist/mygo/ui"
+)
+
+// stepTime is the world's fixed step, as game.View runs it.
+const stepTime = 1.0 / game.Rate
+
+// mayoi is the game game.View runs: Update steps the world with the
+// input, Draw draws it.
+type mayoi struct {
+    w        *world
+    art      art
+    snd      *sounds // nil in tests
+    music    bool    // the player wants it (M)
+    sounding bool    // it plays
+    paused   bool    // by the player
+    frozen   bool    // the world did not step: nothing moves between steps
+    steps    float64
+    pick     int // the upgrade chosen with keys or a pad
+    pad      gamepad.State
+    rng      *rand.Rand
+}
+
+func newMayoi(withSound bool) *mayoi {
+    g := &mayoi{w: newWorld(rand.Uint64()), art: newArt(), music: true, rng: rand.New(rand.NewPCG(1, 1))}
+    if withSound {
+        g.snd = newSounds()
+    }
+    return g
+}
+
+func (g *mayoi) view(c *ui.Context) {
+    game.View(c, g).Fill().Background(ui.Hex("#272c3f")).Label("Mayoi")
+}
+
+func (g *mayoi) start() {
+    g.w.reset()
+    g.paused, g.frozen, g.pick = false, false, 0
+}
+
+// playMusic plays or pauses the music, as the game wants it.
+func (g *mayoi) playMusic(on bool) {
+    if on == g.sounding {
+        return
+    }
+    g.sounding = on
+    if g.snd == nil {
+        return
+    }
+    if on {
+        g.snd.music.Play()
+    } else {
+        g.snd.music.Pause()
+    }
+}
+
+// Update reads the keys, the pointer and the gamepad, and steps the world
+// unless it waits for the player, then plays what happened.
+func (g *mayoi) Update(in *game.Input) {
+    w := g.w
+    g.steps++
+    pad, prev := g.readPad()
+    padPressed := func(b gamepad.Button) bool { return pad.JustPressed(prev, b) }
+    confirm := in.Pressed(ui.KeySpace) || in.Pressed(ui.KeyEnter) || padPressed(gamepad.South)
+    if in.Pressed(ui.KeyM) {
+        g.music = !g.music
+    }
+    g.frozen = true
+    switch w.state {
+    case title:
+        if confirm || in.PointerPressed(0) || padPressed(gamepad.Start) {
+            g.start()
+        }
+    case over:
+        if w.overTime > 0.8 && (confirm || in.PointerPressed(0) || padPressed(gamepad.Start)) {
+            g.start()
+        }
+        w.step(stepTime)
+    case choosing:
+        g.choose(in, pad, prev, confirm)
+    case playing:
+        if in.Pressed(ui.KeyEscape) || in.Pressed(ui.KeyP) || padPressed(gamepad.Start) {
+            g.paused = !g.paused
+        }
+        if g.paused && (confirm || in.PointerPressed(0)) {
+            g.paused = false
+        }
+        var move vec
+        if in.Down(ui.KeyLeft) || in.Down(ui.KeyA) || pad.Pressed(gamepad.Left) {
+            move.x--
+        }
+        if in.Down(ui.KeyRight) || in.Down(ui.KeyD) || pad.Pressed(gamepad.Right) {
+            move.x++
+        }
+        if in.Down(ui.KeyUp) || in.Down(ui.KeyW) || pad.Pressed(gamepad.Up) {
+            move.y--
+        }
+        if in.Down(ui.KeyDown) || in.Down(ui.KeyS) || pad.Pressed(gamepad.Down) {
+            move.y++
+        }
+        sx, sy := pad.LeftStick()
+        move = move.add(vec{float64(sx), float64(sy)})
+        if move.len() > 1 {
+            move = move.norm()
+        }
+        w.move = move
+        // Without the keyboard, the player is elsewhere: wait for them.
+        if !g.paused && in.Focused() {
+            w.step(stepTime)
+            g.frozen = false
+        }
+    }
+    // The music plays with the game: not before it, nor while it waits for
+    // a player who paused it or is elsewhere.
+    g.playMusic(g.music && w.state != title && in.Focused() && !(w.state == playing && g.paused))
+    if g.snd != nil {
+        g.snd.setBand(w.band)
+        if len(w.events) > 0 {
+            g.snd.play(w.events, g.steps)
+        }
+    }
+    w.events = w.events[:0]
+}
+
+// choose takes the upgrade the player picks: by its number, a click, or
+// moving to it and confirming.
+func (g *mayoi) choose(in *game.Input, pad, prev gamepad.State, confirm bool) {
+    w := g.w
+    n := len(w.choices)
+    for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3} {
+        if i < n && in.Pressed(k) {
+            g.pick = i
+            confirm = true
+        }
+    }
+    left := in.Pressed(ui.KeyLeft) || in.Pressed(ui.KeyA) || pad.JustPressed(prev, gamepad.Left)
+    right := in.Pressed(ui.KeyRight) || in.Pressed(ui.KeyD) || pad.JustPressed(prev, gamepad.Right)
+    px, _ := prev.LeftStick()
+    x, _ := pad.LeftStick()
+    left = left || px > -0.5 && x <= -0.5
+    right = right || px < 0.5 && x >= 0.5
+    if left {
+        g.pick = (g.pick + n - 1) % n
+    }
+    if right {
+        g.pick = (g.pick + 1) % n
+    }
+    vw, vh := in.Size()
+    if x, y, over := in.Pointer(); over {
+        for i, c := range cards(n, ui.Rect{W: vw, H: vh}) {
+            if x >= c.X && x < c.X+c.W && y >= c.Y && y < c.Y+c.H {
+                g.pick = i
+                if in.PointerPressed(0) {
+                    confirm = true
+                }
+            }
+        }
+    }
+    if confirm {
+        w.choose(g.pick)
+        g.pick = 0
+    }
+}
+
+// readPad reads the first gamepad, returning it and how it was the step
+// before.
+func (g *mayoi) readPad() (s, prev gamepad.State) {
+    prev = g.pad
+    if pads := gamepad.Pads(); len(pads) > 0 {
+        s = pads[0].State()
+    }
+    g.pad = s
+    return s, prev
+}
+
+// zoom returns how many DIPs a pixel of the art takes: a whole number of
+// the screen's, about 200 of them across the view's shorter side.
+func zoom(p *ui.Painter, r ui.Rect) float32 {
+    s := p.Scale()
+    k := max(2, float32(math.Round(float64(min(r.W, r.H)*s/200))))
+    return k / s
+}
+
+// Draw draws the world through a camera that follows Tomori, then the HUD
+// and what waits for the player over it.
+func (g *mayoi) Draw(p *ui.Painter, r ui.Rect, alpha float64) {
+    w := g.w
+    if g.frozen {
+        alpha = 1
+    }
+    z := zoom(p, r)
+    w.view = vec{float64(r.W / 2 / z), float64(r.H / 2 / z)}
+    tomori := w.prev.lerp(w.pos, alpha)
+    cam := game.Camera{X: float32(tomori.x), Y: float32(tomori.y - 6), Zoom: z}
+    if w.shake > 0 {
+        cam.X += float32((g.rng.Float64()*2 - 1) * w.shake * 10)
+        cam.Y += float32((g.rng.Float64()*2 - 1) * w.shake * 10)
+    }
+    cam.Draw(p, r, func() { g.drawWorld(p, cam.Visible(r), alpha, tomori) })
+    // Numbers of damage, in the screen's pixels, sharp at any zoom.
+    for _, pu := range w.popups {
+        x := r.X + r.W/2 + (float32(pu.pos.x)-cam.X)*z
+        y := r.Y + r.H/2 + (float32(pu.pos.y-pu.t*20)-cam.Y)*z
+        fade := float32(1 - pu.t/0.6)
+        center(p, x+1, y+1, ui.Span{Text: pu.text, Size: 13, Weight: 700, Color: ui.RGBA(0, 0, 0, fade*0.6)})
+        center(p, x, y, ui.Span{Text: pu.text, Size: 13, Weight: 700, Color: ui.RGBA(255, 240, 200, fade)})
+    }
+    if w.state != title {
+        g.drawHUD(p, r)
+    }
+    switch {
+    case w.state == title:
+        g.drawTitle(p, r)
+    case w.state == choosing:
+        g.drawChoices(p, r)
+    case w.state == over:
+        g.drawOver(p, r)
+    case g.frozen:
+        dim(p, r)
+        center(p, r.X+r.W/2, r.Y+r.H/2-24, ui.Span{Text: "Paused", Size: 28, Weight: 700, Color: white})
+        center(p, r.X+r.W/2, r.Y+r.H/2+14, ui.Span{Text: "Click or press Space to play", Size: 14, Color: muted})
+    }
+}
+
+// tileAt is the street's tile at x, y: paving, here and there sakura
+// petals, a crack or a drain.
+func tileAt(x, y int) int {
+    n := uint64(int64(x))*0x9e3779b97f4a7c15 ^ uint64(int64(y))*0xc2b2ae3d27d4eb4f
+    n = (n ^ n>>31) * 0xbf58476d1ce4e5b9
+    switch v := (n ^ n>>27) % 100; {
+    case v < 3:
+        return cPetals
+    case v < 5:
+        return cPetals2
+    case v < 7:
+        return cCrack
+    case v < 8:
+        return cGrate
+    case v < 50:
+        return cPave2
+    }
+    return cPave
+}
+
+// drawWorld draws what the camera sees of the world, in its pixels: the
+// street, the stones, the beat, the enemies and the band back to front,
+// then the picks and the notes.
+func (g *mayoi) drawWorld(p *ui.Painter, vis ui.Rect, a float64, tomori vec) {
+    w := g.w
+    none := ui.ImageOptions{}
+    x0, y0 := int(math.Floor(float64(vis.X/cell)))-1, int(math.Floor(float64(vis.Y/cell)))-1
+    x1, y1 := int(math.Ceil(float64((vis.X+vis.W)/cell)))+1, int(math.Ceil(float64((vis.Y+vis.H)/cell)))+1
+    for ty := y0; ty < y1; ty++ {
+        for tx := x0; tx < x1; tx++ {
+            g.art.draw(p, tileAt(tx, ty), ui.Rect{X: float32(tx * cell), Y: float32(ty * cell), W: cell, H: cell}, none)
+        }
+    }
+    box := func(v vec, dy float32) ui.Rect {
+        return ui.Rect{X: float32(v.x) - cell/2, Y: float32(v.y) - cell + dy, W: cell, H: cell}
+    }
+    if w.beatFlash > 0 {
+        t := w.beatFlash / 0.4
+        rr := float32(w.beatRadius() * (1 - 0.4*t))
+        ring := ui.Rect{X: float32(tomori.x) - rr, Y: float32(tomori.y-5) - rr, W: 2 * rr, H: 2 * rr}
+        p.Fill(ring, ui.RGBA(160, 90, 214, float32(t)*0.18), rr)
+        p.Stroke(ring, ui.RGBA(220, 190, 255, float32(t)), rr, 2)
+    }
+    for i, s := range w.stones {
+        c := cStone
+        switch {
+        case s.value >= 5:
+            c = cStone + 2
+        case s.value >= 2:
+            c = cStone + 1
+        }
+        bob := float32(math.Sin(g.steps*0.08+float64(i)) * 1)
+        g.art.draw(p, c, box(s.prev.lerp(s.pos, a), 4+bob), none)
+    }
+    for _, pu := range w.puffs {
+        g.art.draw(p, cPuff+min(int(pu.t/0.32*3), 2), box(pu.pos, 4), ui.ImageOptions{Tint: ui.RGBA(255, 255, 255, float32(1-pu.t/0.32))})
+    }
+    // The band and the enemies, by their feet, back to front.
+    type figure struct {
+        at     vec
+        enemy  int // or -1 for a bandmate
+        member int
+    }
+    figures := make([]figure, 0, len(w.enemies)+memberCount)
+    walking := w.move.len() > 0.05 && w.state == playing
+    if w.state != title {
+        figures = append(figures, figure{at: tomori, enemy: -1, member: vocalist})
+        for i, m := range w.band {
+            figures = append(figures, figure{at: w.follower(i), enemy: -1, member: m})
+        }
+    }
+    for i := range w.enemies {
+        figures = append(figures, figure{at: w.enemies[i].prev.lerp(w.enemies[i].pos, a), enemy: i})
+    }
+    slices.SortFunc(figures, func(x, y figure) int { return cmp.Compare(x.at.y, y.at.y) })
+    for _, f := range figures {
+        if f.enemy < 0 {
+            if f.member == vocalist && w.hurt > 0 && int(w.hurt*14)%2 == 0 {
+                continue // blinking, unhurtable
+            }
+            frame := 0
+            if walking {
+                frame = int(w.walked/7+float64(f.member)) % 2
+            }
+            left := w.facingLeft
+            if f.member != vocalist {
+                left = f.at.x > tomori.x+2 || (f.at.x >= tomori.x-2 && w.facingLeft)
+            }
+            g.art.draw(p, cMember+f.member*2+frame, box(f.at, 1), ui.ImageOptions{FlipX: left})
+            continue
+        }
+        e := &w.enemies[f.enemy]
+        c, speed := cStatic, 6.0
+        switch e.kind {
+        case crow:
+            c, speed = cCrow, 9
+        case shadow:
+            c, speed = cShadow, 3
+        }
+        o := ui.ImageOptions{FlipX: f.at.x > tomori.x}
+        if e.flash > 0 {
+            o.Tint = ui.RGB(255, 140, 170)
+        }
+        g.art.draw(p, c+int(e.phase*speed)%2, box(f.at, 1), o)
+    }
+    if n := w.levels[upPicks]; n > 0 {
+        for i := range n {
+            b := w.pickPos(i, n, tomori, w.pickAngle)
+            deg := float32(w.pickAngle*180/math.Pi) + float32(i)*360/float32(n)
+            p.Transform(ui.Rotation(deg), float32(b.x), float32(b.y), func() {
+                g.art.draw(p, cPick, ui.Rect{X: float32(b.x) - 6, Y: float32(b.y) - 7, W: 12, H: 12}, none)
+            })
+        }
+    }
+    for i, n := range w.sung {
+        at := n.prev.lerp(n.pos, a)
+        wob := float32(math.Sin(g.steps*0.3+float64(i)) * 1.5)
+        g.art.draw(p, cNote, ui.Rect{X: float32(at.x) - 7, Y: float32(at.y) - 9 + wob, W: 14, H: 14}, none)
+    }
+}
+
+var (
+    white = ui.RGB(255, 255, 255)
+    muted = ui.RGB(200, 196, 220)
+    gold  = ui.RGB(255, 217, 90)
+    pink  = ui.RGB(246, 184, 207)
+)
+
+// center draws a line of text centered at x.
+func center(p *ui.Painter, x, y float32, s ui.Span) {
+    w, _ := p.MeasureText(0, s)
+    p.RichText(x-w/2, y, 0, s)
+}
+
+func dim(p *ui.Painter, r ui.Rect) { p.Fill(r, ui.RGBA(14, 12, 28, 0.7), 0) }
+
+func clock(sec float64) string { return fmt.Sprintf("%d:%02d", int(sec)/60, int(sec)%60) }
+
+// drawHUD draws the experience bar, the band-aids, the time, the band,
+// the stones collected, and who just joined.
+func (g *mayoi) drawHUD(p *ui.Painter, r ui.Rect) {
+    w := g.w
+    bar := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 8}
+    p.Fill(bar, ui.RGBA(0, 0, 0, 0.55), 0)
+    bar.W *= float32(w.xp) / float32(w.xpNext)
+    p.Fill(bar, pink, 0)
+    for i := range w.maxHP {
+        c := cBandaid
+        if i >= w.hp {
+            c = cBandaidEmpty
+        }
+        g.art.draw(p, c, ui.Rect{X: r.X + 6 + float32(i)*24, Y: r.Y + 8, W: 30, H: 30}, ui.ImageOptions{})
+    }
+    center(p, r.X+r.W/2, r.Y+16, ui.Span{Text: clock(w.time), Size: 18, Weight: 700, Color: white})
+    center(p, r.X+r.W/2, r.Y+40, ui.Span{Text: fmt.Sprintf("Lv %d", w.level), Size: 13, Weight: 600, Color: gold})
+    stones := ui.Span{Text: fmt.Sprint(w.collected), Size: 16, Weight: 700, Color: white}
+    sw, _ := p.MeasureText(0, stones)
+    p.RichText(r.X+r.W-14-sw, r.Y+17, 0, stones)
+    g.art.draw(p, cStone+1, ui.Rect{X: r.X + r.W - 46 - sw, Y: r.Y + 4, W: 32, H: 32}, ui.ImageOptions{})
+    // The band so far, by the bottom left corner: who has yet to join is a
+    // silhouette.
+    for m := range memberCount {
+        o := ui.ImageOptions{Tint: ui.RGBA(0, 0, 0, 0.45)}
+        if m == vocalist || w.joined(m) {
+            o = ui.ImageOptions{}
+        }
+        g.art.draw(p, cMember+m*2, ui.Rect{X: r.X + 8 + float32(m)*30, Y: r.Y + r.H - 42, W: 32, H: 32}, o)
+    }
+    if w.bannerTime > 0 {
+        fade := float32(min(w.bannerTime/0.4, 1))
+        span := ui.Span{Text: w.banner, Size: 20, Weight: 800, Color: ui.RGBA(255, 217, 90, fade)}
+        bw, bh := p.MeasureText(0, span)
+        y := r.Y + r.H*0.24
+        p.Fill(ui.Rect{X: r.X + (r.W-bw)/2 - 16, Y: y - 8, W: bw + 32, H: bh + 16}, ui.RGBA(14, 12, 28, 0.75*fade), (bh+16)/2)
+        p.RichText(r.X+(r.W-bw)/2, y, 0, span)
+    }
+}
+
+func (g *mayoi) drawTitle(p *ui.Painter, r ui.Rect) {
+    dim(p, r)
+    cx, cy := r.X+r.W/2, r.Y+r.H/2
+    for m := range memberCount {
+        bob := float32(math.Sin(g.steps*0.08+float64(m)*1.2) * 3)
+        x := cx + (float32(m)-2)*52 - 20
+        g.art.draw(p, cMember+m*2+int(g.steps/20+float64(m))%2, ui.Rect{X: x, Y: cy - 128 + bob, W: 40, H: 40}, ui.ImageOptions{FlipX: m > 2})
+        center(p, x+20, cy-84, ui.Span{Text: memberNames[m], Size: 11, Weight: 600, Color: muted})
+    }
+    center(p, cx, cy-58, ui.Span{Text: "MAYOI", Size: 44, Weight: 800, Color: white, LetterSpacing: 8})
+    center(p, cx, cy-6, ui.Span{Text: "迷子でもいい、前へ進め", Size: 15, Color: pink})
+    center(p, cx, cy+18, ui.Span{Text: "Hold out against stage fright, gather stones, and find your band.", Size: 14, Color: muted})
+    if int(g.steps/30)%2 == 0 {
+        center(p, cx, cy+60, ui.Span{Text: "Click or press Space to start", Size: 17, Weight: 700, Color: gold})
+    }
+    center(p, cx, r.Y+r.H-34, ui.Span{Text: "A MyGO!!!!! fan game · WASD or arrows walk · Esc pauses · M music · gamepads too", Size: 12, Color: muted})
+}
+
+// cards returns where the upgrades offered show in the view r.
+func cards(n int, r ui.Rect) []ui.Rect {
+    const gap, ch = 14, 176
+    cw := min(200, (r.W-40-gap*2)/3)
+    total := float32(n)*cw + float32(n-1)*gap
+    x, y := r.X+(r.W-total)/2, r.Y+r.H/2-ch/2+16
+    out := make([]ui.Rect, n)
+    for i := range out {
+        out[i] = ui.Rect{X: x + float32(i)*(cw+gap), Y: y, W: cw, H: ch}
+    }
+    return out
+}
+
+func (g *mayoi) drawChoices(p *ui.Painter, r ui.Rect) {
+    w := g.w
+    dim(p, r)
+    cs := cards(len(w.choices), r)
+    if len(cs) > 0 {
+        center(p, r.X+r.W/2, cs[0].Y-50, ui.Span{Text: fmt.Sprintf("Level %d!", w.level), Size: 28, Weight: 800, Color: gold})
+    }
+    for i, c := range cs {
+        u := upgrades[w.choices[i]]
+        p.Fill(c, ui.RGBA(40, 34, 64, 0.96), 12)
+        if i == g.pick {
+            p.Stroke(c, gold, 12, 2)
+        }
+        p.Text(c.X+10, c.Y+8, fmt.Sprint(i+1), 12, muted)
+        cx := c.X + c.W/2
+        icon := ui.Rect{X: cx - 24, Y: c.Y + 14, W: 48, H: 48}
+        if m := u.member; m >= 0 && !w.joined(m) {
+            // Who joins, with what they play.
+            g.art.draw(p, cMember+m*2, ui.Rect{X: cx - 44, Y: c.Y + 14, W: 48, H: 48}, ui.ImageOptions{})
+            icon = ui.Rect{X: cx + 2, Y: c.Y + 26, W: 36, H: 36}
+        }
+        g.art.draw(p, u.icon, icon, ui.ImageOptions{})
+        center(p, cx, c.Y+72, ui.Span{Text: u.name, Size: 15, Weight: 700, Color: white})
+        for j, line := range strings.Split(u.desc, "\n") {
+            center(p, cx, c.Y+98+float32(j)*17, ui.Span{Text: line, Size: 12, Color: muted})
+        }
+        lv := w.levels[w.choices[i]]
+        label := "New"
+        if lv > 0 {
+            label = fmt.Sprintf("Level %d → %d", lv, lv+1)
+        }
+        center(p, cx, c.Y+c.H-24, ui.Span{Text: label, Size: 11, Weight: 600, Color: gold})
+    }
+}
+
+func (g *mayoi) drawOver(p *ui.Painter, r ui.Rect) {
+    w := g.w
+    dim(p, r)
+    cx, cy := r.X+r.W/2, r.Y+r.H/2
+    center(p, cx, cy-70, ui.Span{Text: "It's okay to be lost.", Size: 30, Weight: 800, Color: white})
+    center(p, cx, cy-22, ui.Span{Text: fmt.Sprintf("You held out %s with a band of %d, reached level %d,", clock(w.time), len(w.band)+1, w.level), Size: 15, Color: muted})
+    center(p, cx, cy+2, ui.Span{Text: fmt.Sprintf("calmed %d frights and collected %d stones.", w.calmed, w.collected), Size: 15, Color: muted})
+    if w.overTime > 0.8 {
+        center(p, cx, cy+52, ui.Span{Text: "Click or press Space to go on", Size: 17, Weight: 700, Color: gold})
+    }
+}
+
+func main() {
+    g := newMayoi(true)
+    mygo.App.WhenReady(func() {
+        mygo.NewWindow(mygo.WindowOptions{
+            Title:   "Mayoi",
+            Width:   960,
+            Height:  640,
+            Content: ui.View(g.view),
+        })
+    })
+    if err := mygo.App.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+
+// package main
+
+import (
+    "io"
+    "math"
+    "math/rand/v2"
+    "sort"
+    "sync/atomic"
+    "time"
+
+    "github.com/egoist/mygo/audio"
+)
+
+const sfxRate = 32000
+
+// sounds are the game's effects, synthesized once, and its music, made as
+// it plays.
+type sounds struct {
+    sing, hit, calm, stone, level, hurt, beat, choose, join, over *audio.Sound
+    music                                                         *audio.Player
+    tune                                                          *tune
+    rng                                                           *rand.Rand
+    stones                                                        int     // stones picked up in a row
+    lastStone                                                     float64 // when the last one was, in steps
+}
+
+func newSounds() *sounds {
+    rng := rand.New(rand.NewPCG(9, 7))
+    noise := func() float64 { return rng.Float64()*2 - 1 }
+    t := newTune()
+    return &sounds{
+        // A sung "ah": a fifth up, with a little vibrato.
+        sing: synth(0.16, func(t float64) float64 {
+            f := 660 * (1 + 0.012*math.Sin(2*math.Pi*7*t))
+            return (math.Sin(2*math.Pi*f*t) + 0.3*math.Sin(4*math.Pi*f*t) + 0.15*math.Sin(6*math.Pi*f*t)) *
+                math.Exp(-t*14) * min(t*60, 1) * 0.16
+        }),
+        hit: synth(0.05, func(t float64) float64 { return noise() * math.Exp(-t*80) * 0.25 }),
+        calm: synth(0.22, func(t float64) float64 {
+            return (math.Sin(2*math.Pi*(300+1500*t)*t)*0.4 + noise()*0.15*math.Exp(-t*40)) * math.Exp(-t*16)
+        }),
+        // A pebble's click.
+        stone: synth(0.06, func(t float64) float64 {
+            return (math.Sin(2*math.Pi*2300*t) + 0.5*math.Sin(2*math.Pi*3400*t)) * math.Exp(-t*70) * 0.22
+        }),
+        level: synth(0.8, func(t float64) float64 {
+            var s float64
+            for i, f := range []float64{587.33, 739.99, 880, 1174.66} {
+                if nt := t - float64(i)*0.08; nt > 0 {
+                    s += ep(f, nt) * math.Exp(-nt*3)
+                }
+            }
+            return s * 0.14
+        }),
+        hurt: synth(0.3, func(t float64) float64 {
+            return (math.Sin(2*math.Pi*(160-220*t)*t)*0.7 + noise()*0.3) * math.Exp(-t*12) * 0.45
+        }),
+        // Taki's beat: a kick and a crash.
+        beat: synth(0.6, func(t float64) float64 {
+            kick := math.Sin(2*math.Pi*(55+90*math.Exp(-t*30))*t) * math.Exp(-t*9)
+            return (kick*0.8 + noise()*0.3*math.Exp(-t*5)) * 0.45
+        }),
+        choose: synth(0.35, func(t float64) float64 { return (ep(880, t) + 0.6*ep(1318.5, t-0.05)) * math.Exp(-t*7) * 0.15 }),
+        // A bandmate joins: a strummed D major chord.
+        join: synth(1.4, func(t float64) float64 {
+            var s float64
+            for i, m := range []int{50, 57, 62, 66, 69, 74} {
+                if nt := t - float64(i)*0.025; nt > 0 {
+                    s += pluck(midi(m), nt)
+                }
+            }
+            return s * 0.12
+        }),
+        over: synth(1.6, func(t float64) float64 {
+            var s float64
+            for i, m := range []int{74, 71, 69, 66, 62} {
+                if nt := t - float64(i)*0.25; nt > 0 {
+                    s += ep(midi(m), nt) * math.Exp(-nt*2.5)
+                }
+            }
+            return s * 0.15
+        }),
+        // The first bar is an intro: then the rest loops.
+        music: audio.NewPlayer(t).SetLoopRange(time.Duration(math.Round(barLen*float64(time.Second))), 0).SetVolume(0.5),
+        tune:  t,
+        rng:   rng,
+    }
+}
+
+// synth computes a sound of d seconds from f, a function of the time.
+func synth(d float64, f func(t float64) float64) *audio.Sound {
+    s := make([]float32, int(d*sfxRate))
+    for i := range s {
+        t := float64(i) / sfxRate
+        // No click at either end.
+        edge := min(t/0.002, (d-t)/0.01, 1)
+        s[i] = float32(f(t) * edge)
+    }
+    return audio.NewSound(sfxRate, 1, s)
+}
+
+// play plays the sounds of what happened in step n, a little different
+// each time, as games vary effects that play often. Stones picked up in a
+// row climb in pitch.
+func (s *sounds) play(evs []event, n float64) {
+    sang := false
+    for _, e := range evs {
+        var snd *audio.Sound
+        volume, speed := 1.0, 0.94+s.rng.Float64()*0.12
+        switch e {
+        case evSing:
+            if sang {
+                continue // one for a volley
+            }
+            sang, snd, volume = true, s.sing, 0.7
+            // On the notes of the tune's scale.
+            speed = math.Pow(2, float64([]int{0, 2, 4, 7, 9}[s.rng.IntN(5)])/12)
+        case evHit:
+            snd, volume = s.hit, 0.5
+        case evKill:
+            snd, volume = s.calm, 0.55
+        case evStone:
+            if n-s.lastStone > 30 {
+                s.stones = 0
+            }
+            s.lastStone = n
+            snd, speed = s.stone, math.Pow(2, float64(min(s.stones, 12))/12)
+            s.stones++
+        case evLevel:
+            snd, speed = s.level, 1
+        case evHurt:
+            snd = s.hurt
+        case evBeat:
+            snd = s.beat
+        case evChoose:
+            snd, speed = s.choose, 1
+        case evJoin:
+            snd, speed = s.join, 1
+        case evOver:
+            snd, speed = s.over, 1
+        }
+        snd.NewPlayer().SetVolume(volume).SetSpeed(speed).Play()
+    }
+}
+
+// setBand tells the music who plays: each bandmate adds their part.
+func (s *sounds) setBand(band []int) {
+    var mask uint32
+    for _, m := range band {
+        mask |= 1 << m
+    }
+    s.tune.band.Store(mask)
+}
+
+func midi(m int) float64 { return 440 * math.Pow(2, float64(m-69)/12) }
+
+// ep is an electric piano's tone: a sine with a soft second harmonic and
+// a bell-like partial that fades fast.
+func ep(f, t float64) float64 {
+    if t < 0 {
+        return 0
+    }
+    return (math.Sin(2*math.Pi*f*t) + 0.25*math.Sin(4*math.Pi*f*t)*math.Exp(-t*3) +
+        0.2*math.Sin(2*math.Pi*f*14*t)*math.Exp(-t*25)) * min(t/0.004, 1)
+}
+
+// pluck is a soft plucked string.
+func pluck(f, t float64) float64 {
+    if t < 0 {
+        return 0
+    }
+    return (math.Sin(2*math.Pi*f*t) + 0.5*math.Sin(4*math.Pi*f*t)*math.Exp(-t*6) +
+        0.25*math.Sin(6*math.Pi*f*t)*math.Exp(-t*10)) * math.Exp(-t*2.2) * min(t/0.003, 1)
+}
+
+// tune is the music: a lo-fi arrangement of a song by MyGo's author,
+// transcribed from their recording, in E major and 6/8, with vinyl
+// crackle and a wavering tape, made as it plays. Tomori hums the melody
+// over a Rhodes; Anon brings guitar arpeggios, Soyo the bass, Taki the
+// drums and Rāna an echo of the melody an octave up. Its first bar, the
+// Rhodes alone, is an intro.
+type tune struct {
+    pos  int64
+    band atomic.Uint32 // who plays, by bit
+    // gains fade the bandmates in and out, per sample.
+    gains [memberCount]float64
+    parts []part
+    rng   *rand.Rand
+}
+
+// A part is what one instrument plays, by whom.
+type part struct {
+    member int
+    voice  int
+    hits   []hit
+}
+
+// The parts' voices.
+const (
+    rhodes = iota
+    hum
+    guitar
+    bass
+    drums
+    echo
+)
+
+// A hit is a note or a drum of a part, at a time of the loop.
+type hit struct {
+    t     float64 // seconds
+    freqs []float64
+    dur   float64 // seconds a hummed note lasts
+    drum  int     // 0 for a note; kick, snare or hat
+    vel   float64
+}
+
+const (
+    tuneRate  = 22050
+    eighthLen = 0.33 // seconds
+    barLen    = 6 * eighthLen
+    tuneBars  = 9
+)
+
+const (
+    _ = iota
+    kick
+    snare
+    hat
+)
+
+// Chords, as the Rhodes voices them: from the bass up.
+var (
+    emaj7   = []int{52, 56, 59, 63}
+    fsm7    = []int{54, 57, 61, 64}
+    dmaj7   = []int{54, 57, 61, 62} // over F♯
+    gsm7    = []int{56, 59, 63, 66}
+    b7sus4  = []int{59, 64, 66, 69}
+    badd9   = []int{59, 61, 63, 66}
+    fs7     = []int{54, 58, 61, 64}
+    csm7    = []int{56, 59, 61, 64}
+    harmony = [][2][]int{
+        {emaj7, emaj7}, {emaj7, fsm7}, {dmaj7, dmaj7}, {gsm7, b7sus4},
+        {badd9, badd9}, {badd9, fs7}, {csm7, fs7}, {badd9, fs7},
+    }
+    // The bass's roots, a half bar each, and the intro's.
+    roots     = [][2]int{{40, 40}, {40, 42}, {42, 42}, {44, 47}, {47, 47}, {47, 40}, {49, 42}, {47, 40}}
+    introRoot = 40
+)
+
+// The melody, a bar each: its notes as eighth, MIDI note and eighths long.
+var melody = [][][3]int{
+    {{0, 71, 3}, {3, 71, 1}, {4, 73, 1}, {5, 71, 1}},
+    {{0, 73, 1}, {1, 74, 1}, {2, 71, 1}, {3, 73, 3}},
+    {{0, 73, 2}, {2, 74, 1}, {3, 73, 3}},
+    {{0, 68, 3}, {3, 76, 1}, {4, 75, 2}},
+    {{0, 75, 6}},
+    {{0, 75, 3}, {3, 66, 3}},
+    {{0, 66, 1}, {1, 75, 1}, {2, 73, 1}, {3, 71, 1}, {4, 66, 1}, {5, 70, 1}},
+    {{0, 71, 6}},
+}
+
+func newTune() *tune {
+    t := &tune{rng: rand.New(rand.NewPCG(5, 5))}
+    parts := map[int]*part{}
+    add := func(member, voice int, h hit) {
+        p := parts[voice]
+        if p == nil {
+            p = &part{member: member, voice: voice}
+            parts[voice] = p
+        }
+        p.hits = append(p.hits, h)
+    }
+    notes := func(ms []int, shift int) []float64 {
+        fs := make([]float64, len(ms))
+        for i, m := range ms {
+            fs[i] = midi(m + shift)
+        }
+        return fs
+    }
+    at := func(bar, eighth int) float64 { return float64(bar*6+eighth) * eighthLen }
+    add(vocalist, rhodes, hit{t: 0, freqs: notes(fs7, 0), vel: 1})
+    add(bassist, bass, hit{t: 0, freqs: []float64{midi(introRoot)}, vel: 1})
+    for b := 1; b < tuneBars; b++ {
+        for half := range 2 {
+            chord, root := harmony[b-1][half], roots[b-1][half]
+            e := half * 3
+            // The Rhodes, on each half bar, softer on the second.
+            add(vocalist, rhodes, hit{t: at(b, e), freqs: notes(chord, 0), vel: 1 - 0.3*float64(half)})
+            // Anon's arpeggio, up the chord an octave higher.
+            for i, k := range []int{1, 2, 3} {
+                add(guitarist, guitar, hit{t: at(b, e+i), freqs: []float64{midi(chord[k] + 12)}, vel: 1 - 0.2*float64(i)})
+            }
+            // Soyo: the root, then its fifth.
+            add(bassist, bass, hit{t: at(b, e), freqs: []float64{midi(root)}, vel: 1})
+            add(bassist, bass, hit{t: at(b, e+2), freqs: []float64{midi(root + 7)}, vel: 0.6})
+        }
+        // Taki: half time, a kick on the bar, the snare on its middle.
+        add(drummer, drums, hit{t: at(b, 0), drum: kick, vel: 1})
+        add(drummer, drums, hit{t: at(b, 3), drum: snare, vel: 1})
+        add(drummer, drums, hit{t: at(b, 5), drum: kick, vel: 0.5})
+        for i := range 6 {
+            add(drummer, drums, hit{t: at(b, i) + 0.002, drum: hat, vel: []float64{0.9, 0.4, 0.6, 0.9, 0.4, 0.6}[i]})
+        }
+        for _, n := range melody[b-1] {
+            h := hit{t: at(b, n[0]), freqs: []float64{midi(n[1])}, dur: float64(n[2])*eighthLen - 0.04, vel: 1}
+            add(vocalist, hum, h)
+            // Rāna's echo: an eighth later, an octave up.
+            h.t += eighthLen
+            h.freqs = []float64{midi(n[1] + 12)}
+            add(lead, echo, h)
+        }
+    }
+    for v := range echo + 1 {
+        p := parts[v]
+        sort.SliceStable(p.hits, func(i, j int) bool { return p.hits[i].t < p.hits[j].t })
+        t.parts = append(t.parts, *p)
+    }
+    return t
+}
+
+func (t *tune) SampleRate() int { return tuneRate }
+func (t *tune) Channels() int   { return 2 }
+func (t *tune) Len() int64      { return int64(math.Round(tuneBars * barLen * tuneRate)) }
+func (t *tune) SetPosition(f int64) error {
+    t.pos = f
+    return nil
+}
+
+// noiseAt is noise that is the same at the same time.
+func noiseAt(x float64) float64 {
+    v := math.Sin(x*12.9898) * 43758.5453
+    return (v-math.Floor(v))*2 - 1
+}
+
+// voiced is a hummed note: a soft "oo" with a vibrato that grows, held
+// for dur, then let go.
+func voiced(f, t, dur float64) float64 {
+    if t < 0 {
+        return 0
+    }
+    env := min(t/0.05, 1)
+    if t > dur {
+        env *= math.Exp(-(t - dur) * 12)
+    } else {
+        env *= 1 - 0.2*t/max(dur, 0.1)
+    }
+    depth := f * 0.007 * min(t/0.35, 1)
+    ph := 2*math.Pi*f*t + depth/5.5*math.Sin(2*math.Pi*5.5*t)
+    return (math.Sin(ph) + 0.3*math.Sin(2*ph) + 0.08*math.Sin(3*ph)) * env
+}
+
+// sound returns what hit h of a voice sounds like, dt seconds after it.
+func sound(voice int, h hit, dt float64) float64 {
+    switch h.drum {
+    case kick:
+        return math.Sin(2*math.Pi*(48+70*math.Exp(-dt*35))*dt) * math.Exp(-dt*8) * min(dt/0.002, 1) * 0.8 * h.vel
+    case snare:
+        return (noiseAt(dt*977)*0.45*math.Exp(-dt*16) + math.Sin(2*math.Pi*185*dt)*0.25*math.Exp(-dt*25)) * 0.45 * h.vel
+    case hat:
+        return noiseAt(dt*1931) * math.Exp(-dt*70) * 0.14 * h.vel
+    }
+    var s float64
+    for i, f := range h.freqs {
+        switch voice {
+        case rhodes:
+            // The chord strummed a little.
+            at := dt - float64(i)*0.014
+            s += ep(f, at) * math.Exp(-max(at, 0)*0.9) * 0.16
+        case hum:
+            s += voiced(f, dt, h.dur) * 0.22
+        case guitar:
+            s += pluck(f, dt) * 0.16
+        case bass:
+            if dt > 0 {
+                s += (math.Sin(2*math.Pi*f*dt) + 0.3*math.Sin(4*math.Pi*f*dt)) * math.Exp(-dt*2) * min(dt/0.01, 1) * 0.5
+            }
+        case echo:
+            if dt > 0 { // a clean guitar, far away
+                s += (math.Sin(2*math.Pi*f*dt) + 0.2*math.Sin(4*math.Pi*f*dt)) * math.Exp(-dt*3.5) * min(dt/0.004, 1) * 0.06
+            }
+        }
+    }
+    return s * h.vel
+}
+
+func (t *tune) Read(buf []float32) (int, error) {
+    band := t.band.Load() | 1 // Tomori always plays
+    n := 0
+    for ; n+2 <= len(buf) && t.pos < t.Len(); n += 2 {
+        sec := float64(t.pos) / tuneRate
+        // The tape's wow: the pitch wavers a little.
+        wsec := sec + 0.0018*math.Sin(2*math.Pi*0.55*sec)
+        for m := range memberCount {
+            want := 0.0
+            if band&(1<<m) != 0 {
+                want = 1
+            }
+            t.gains[m] += (want - t.gains[m]) * 0.0002
+        }
+        var l, r float64
+        for _, p := range t.parts {
+            g := t.gains[p.member]
+            if g < 0.001 {
+                continue
+            }
+            hits := p.hits
+            i := sort.Search(len(hits), func(i int) bool { return hits[i].t > wsec }) - 1
+            var v float64
+            // The hit sounding and those before it, still ringing.
+            for j := max(i-3, 0); j <= i; j++ {
+                v += sound(p.voice, hits[j], wsec-hits[j].t)
+            }
+            v *= g
+            pan := [...]float64{rhodes: 0, hum: 0, guitar: -0.35, bass: 0, drums: 0.05, echo: 0.4}[p.voice]
+            l += v * (1 - pan)
+            r += v * (1 + pan)
+        }
+        // Vinyl: a soft hiss, and now and then a crackle.
+        crackle := 0.004 * (t.rng.Float64()*2 - 1)
+        if t.rng.IntN(2500) == 0 {
+            crackle += (t.rng.Float64()*2 - 1) * 0.1
+        }
+        // Warm: soft saturation.
+        buf[n] = float32(math.Tanh(l*0.9) + crackle)
+        buf[n+1] = float32(math.Tanh(r*0.9) + crackle)
+        t.pos++
+    }
+    if n == 0 {
+        return 0, io.EOF
+    }
+    return n, nil
+}
+
+// package main
+
+import (
+    "math"
+    "math/rand/v2"
+    "slices"
+    "strconv"
+)
+
+// A vec is a point or a direction in the world, in pixels of the art.
+type vec struct{ x, y float64 }
+
+func (a vec) add(b vec) vec             { return vec{a.x + b.x, a.y + b.y} }
+func (a vec) sub(b vec) vec             { return vec{a.x - b.x, a.y - b.y} }
+func (a vec) mul(k float64) vec         { return vec{a.x * k, a.y * k} }
+func (a vec) len() float64              { return math.Hypot(a.x, a.y) }
+func (a vec) lerp(b vec, t float64) vec { return a.add(b.sub(a).mul(t)) }
+
+// norm returns a with a length of 1, or nothing for nothing.
+func (a vec) norm() vec {
+    if l := a.len(); l > 0 {
+        return a.mul(1 / l)
+    }
+    return vec{}
+}
+
+// The kinds of stage fright, which come as time goes on: static, the
+// noise in her head; crows, the whispers; shadows, the doubts.
+type kind int
+
+const (
+    static kind = iota
+    crow
+    shadow
+)
+
+var kinds = [...]struct {
+    hp, speed, radius float64
+    stones            int
+}{
+    static: {hp: 2, speed: 22, radius: 6, stones: 1},
+    crow:   {hp: 1, speed: 46, radius: 5, stones: 2},
+    shadow: {hp: 7, speed: 30, radius: 6, stones: 5},
+}
+
+type enemy struct {
+    id        uint32
+    kind      kind
+    pos, prev vec
+    hp        float64
+    knock     vec     // knockback, which fades
+    flash     float64 // seconds left of the flash of a hit
+    pickHit   float64 // seconds before the picks hit it again
+    phase     float64 // its animation's, and a crow's weaving
+    dead      bool
+}
+
+// A note is what the vocalist sings at the noise.
+type note struct {
+    pos, prev, vel vec
+    damage         float64
+    pierce         int // enemies it goes through
+    life           float64
+    hit            []uint32
+}
+
+// A stone is what the fallen leave: the vocalist collects them.
+type stone struct {
+    pos, prev vec
+    value     int
+    pulled    bool
+}
+
+// A puff is the cloud an enemy leaves, a popup a number of damage.
+type puff struct {
+    pos vec
+    t   float64
+}
+
+type popup struct {
+    pos  vec
+    t    float64
+    text string
+}
+
+// The upgrades a level offers, three at a time. Four bring a bandmate:
+// the first time, they join, and follow Tomori from then on.
+type upgrade int
+
+const (
+    upVoice upgrade = iota
+    upTempo
+    upHarmony // the guitarist joins
+    upBass    // the bassist joins
+    upPicks   // the lead guitarist joins
+    upDrums   // the drummer joins
+    upShoes
+    upEye
+    upBandaid
+    upgradeCount
+)
+
+var upgrades = [upgradeCount]struct {
+    name, desc string
+    max        int
+    icon       int
+    member     int // the bandmate it brings, or -1
+}{
+    upVoice:   {"Louder", "Her notes hit harder", 5, cMic, -1},
+    upTempo:   {"Tempo up", "She sings faster", 5, cMetronome, -1},
+    upHarmony: {"Harmony", "Anon joins on guitar:\none more note a volley", 3, cGuitar, guitarist},
+    upBass:    {"Bassline", "Soyo joins on bass:\nnotes go through one more", 3, cBassIcon, bassist},
+    upPicks:   {"Guitar picks", "Rāna joins on lead:\na pick circles you", 5, cPick, lead},
+    upDrums:   {"Drum beat", "Taki joins on drums:\na beat blasts around you", 4, cDrum, drummer},
+    upShoes:   {"Running shoes", "Walk faster", 4, cShoe, -1},
+    upEye:     {"An eye for stones", "Stones come from\nfarther away", 3, cStoneIcon, -1},
+    upBandaid: {"Band-aid", "One more band-aid,\nand heal two", 5, cBandaid, -1},
+}
+
+// The band, after MyGO!!!!!'s: Tomori sings, Anon plays guitar, Soyo the
+// bass, Rāna lead guitar and Taki the drums.
+const (
+    vocalist = iota
+    guitarist
+    bassist
+    lead
+    drummer
+    memberCount
+)
+
+var memberNames = [memberCount]string{"Tomori", "Anon", "Soyo", "Rāna", "Taki"}
+
+// The state of a game: before it, playing, choosing an upgrade, or over.
+type state int
+
+const (
+    title state = iota
+    playing
+    choosing
+    over
+)
+
+// What happened in a step, for its sounds.
+type event int
+
+const (
+    evSing event = iota
+    evHit
+    evKill
+    evStone
+    evLevel
+    evHurt
+    evBeat
+    evChoose
+    evJoin
+    evOver
+)
+
+const (
+    maxEnemies = 400
+    cellSize   = 16  // of the grid that finds enemies near a point
+    trailLen   = 128 // steps of the vocalist's trail the band follows
+    trailGap   = 12  // steps between bandmates on it
+)
+
+// A world is the game's state, advanced in fixed steps of simulated time.
+type world struct {
+    rng   *rand.Rand
+    state state
+    time  float64 // held out, in seconds
+
+    pos, prev  vec // the vocalist, by the middle of their feet
+    move       vec // where the player steers, at most 1 long
+    facingLeft bool
+    walked     float64
+    hp, maxHP  int
+    hurt       float64 // seconds left unhurtable
+    speed      float64
+    reach      float64 // how far stones come from
+
+    damage, cooldown float64
+    notes, pierce    int
+    levels           [upgradeCount]int
+
+    // The band in the order they joined, after the vocalist, and the trail
+    // they walk on.
+    band  []int
+    trail [trailLen]vec
+    head  int
+
+    enemies []enemy
+    sung    []note
+    stones  []stone
+    puffs   []puff
+    popups  []popup
+    nextID  uint32
+
+    spawnTimer, singTimer, beatTimer, waveTimer float64
+    pickAngle, beatFlash, shake, overTime       float64
+
+    xp, level, xpNext int
+    collected         int // stones
+    calmed            int // enemies
+    choices           []upgrade
+    banner            string // who joined, shown for a while
+    bannerTime        float64
+
+    // view is half the view's size in the world: enemies come from
+    // beyond it.
+    view   vec
+    events []event
+
+    grid [256][]int32 // enemies by cell, hashed
+}
+
+func newWorld(seed uint64) *world {
+    w := &world{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), view: vec{180, 110}}
+    w.reset()
+    w.state = title
+    return w
+}
+
+// reset starts a game anew.
+func (w *world) reset() {
+    *w = world{rng: w.rng, view: w.view, events: w.events[:0], enemies: w.enemies[:0], sung: w.sung[:0],
+        stones: w.stones[:0], puffs: w.puffs[:0], popups: w.popups[:0], band: w.band[:0], grid: w.grid}
+    w.state = playing
+    w.hp, w.maxHP = 5, 5
+    w.speed, w.reach = 62, 30
+    w.damage, w.cooldown, w.notes = 1, 0.75, 1
+    w.level, w.xpNext = 1, 5
+    w.spawnTimer, w.waveTimer, w.beatTimer = 0.5, 45, 1
+}
+
+// step advances the world by dt seconds.
+func (w *world) step(dt float64) {
+    if w.state == over {
+        w.overTime += dt
+    }
+    if w.state != playing {
+        return
+    }
+    w.time += dt
+    w.walk(dt)
+    w.spawn(dt)
+    w.chase(dt)
+    w.sing(dt)
+    w.fly(dt)
+    w.spinPicks(dt)
+    w.drum(dt)
+    w.collect(dt)
+    w.touch(dt)
+    w.age(dt)
+}
+
+func (w *world) walk(dt float64) {
+    w.prev = w.pos
+    if w.move.len() > 0.05 {
+        w.pos = w.pos.add(w.move.mul(w.speed * dt))
+        w.walked += w.move.len() * w.speed * dt
+        if w.move.x < -0.1 {
+            w.facingLeft = true
+        } else if w.move.x > 0.1 {
+            w.facingLeft = false
+        }
+        w.head = (w.head + 1) % trailLen
+        w.trail[w.head] = w.pos
+    }
+}
+
+// follower returns where bandmate i of the band (0 the first to join)
+// walks: on the vocalist's trail, a little behind the one before.
+func (w *world) follower(i int) vec {
+    return w.trail[(w.head-(i+1)*trailGap+trailLen*4)%trailLen]
+}
+
+// spawn brings enemies from just beyond the view's edges, ever more and
+// stronger, static in groups, and every 45 seconds a ring of it all
+// around.
+func (w *world) spawn(dt float64) {
+    w.spawnTimer -= dt
+    for w.spawnTimer <= 0 {
+        w.spawnTimer += max(0.08, 0.7*math.Pow(0.982, w.time))
+        k, n := static, 1+w.rng.IntN(1+int(w.time/40))
+        switch r := w.rng.Float64(); {
+        case w.time > 60 && r < 0.15:
+            k, n = shadow, 1
+        case w.time > 25 && r < 0.4:
+            k, n = crow, 1+w.rng.IntN(2)
+        }
+        at := w.edge(14)
+        for range n {
+            w.add(k, at.add(vec{w.rng.Float64()*16 - 8, w.rng.Float64()*16 - 8}))
+        }
+    }
+    w.waveTimer -= dt
+    if w.waveTimer <= 0 {
+        w.waveTimer = 45
+        n := 24 + int(w.time/15)
+        for i := range n {
+            a := float64(i) / float64(n) * 2 * math.Pi
+            w.add(static, w.pos.add(vec{math.Cos(a), math.Sin(a)}.mul(w.view.len()+4)))
+        }
+    }
+}
+
+// edge returns a point margin beyond the view's edges, anywhere around.
+func (w *world) edge(margin float64) vec {
+    hw, hh := w.view.x+margin, w.view.y+margin
+    d := w.rng.Float64() * 4 * (hw + hh)
+    var p vec
+    switch {
+    case d < 2*hw:
+        p = vec{d - hw, -hh}
+    case d < 4*hw:
+        p = vec{d - 3*hw, hh}
+    case d < 4*hw+2*hh:
+        p = vec{-hw, d - 4*hw - hh}
+    default:
+        p = vec{hw, d - 4*hw - 3*hh}
+    }
+    return w.pos.add(p)
+}
+
+func (w *world) add(k kind, at vec) {
+    if len(w.enemies) >= maxEnemies {
+        return
+    }
+    w.nextID++
+    w.enemies = append(w.enemies, enemy{id: w.nextID, kind: k, pos: at, prev: at,
+        hp: kinds[k].hp * (1 + w.time/100), phase: w.rng.Float64() * 10})
+}
+
+// cellOf hashes the cell of the grid a point is in.
+func cellOf(x, y int) int { return int(uint32(x*73856093^y*19349663) % 256) }
+
+func (w *world) cell(p vec) (int, int) {
+    return int(math.Floor(p.x / cellSize)), int(math.Floor(p.y / cellSize))
+}
+
+// index files the enemies in the grid.
+func (w *world) index() {
+    for i := range w.grid {
+        w.grid[i] = w.grid[i][:0]
+    }
+    for i := range w.enemies {
+        cx, cy := w.cell(w.enemies[i].pos)
+        c := cellOf(cx, cy)
+        w.grid[c] = append(w.grid[c], int32(i))
+    }
+}
+
+// near calls fn with the enemies that may be within a cell of p.
+func (w *world) near(p vec, fn func(e *enemy)) {
+    cx, cy := w.cell(p)
+    var seen [9]int
+    n := 0
+    for dy := -1; dy <= 1; dy++ {
+        for dx := -1; dx <= 1; dx++ {
+            c := cellOf(cx+dx, cy+dy)
+            if slices.Contains(seen[:n], c) {
+                continue // two cells hashed alike
+            }
+            seen[n] = c
+            n++
+            for _, i := range w.grid[c] {
+                fn(&w.enemies[i])
+            }
+        }
+    }
+}
+
+// chase moves the enemies toward the vocalist, apart from each other.
+func (w *world) chase(dt float64) {
+    far := w.view.len() * 3
+    for i := range w.enemies {
+        e := &w.enemies[i]
+        e.prev = e.pos
+        e.phase += dt
+        to := w.pos.sub(e.pos)
+        if to.len() > far {
+            e.dead = true // left behind: others come
+            continue
+        }
+        dir := to.norm()
+        if e.kind == crow {
+            side := vec{-dir.y, dir.x}.mul(0.7 * math.Sin(e.phase*5))
+            dir = dir.add(side)
+        }
+        e.pos = e.pos.add(dir.mul(kinds[e.kind].speed * dt)).add(e.knock.mul(dt))
+        e.knock = e.knock.mul(math.Exp(-9 * dt))
+    }
+    w.index()
+    for i := range w.enemies {
+        e := &w.enemies[i]
+        w.near(e.pos, func(o *enemy) {
+            if o == e {
+                return
+            }
+            d := e.pos.sub(o.pos)
+            r := kinds[e.kind].radius + kinds[o.kind].radius
+            if l := d.len(); l < r {
+                if l == 0 {
+                    d, l = vec{1, 0}, 1
+                }
+                e.pos = e.pos.add(d.mul((r - l) / l * 0.5))
+            }
+        })
+    }
+}
+
+// sing sends notes at the nearest enemy in reach.
+func (w *world) sing(dt float64) {
+    w.singTimer -= dt
+    if w.singTimer > 0 {
+        return
+    }
+    var target *enemy
+    best := 200.0
+    for i := range w.enemies {
+        if d := w.enemies[i].pos.sub(w.pos).len(); d < best && !w.enemies[i].dead {
+            target, best = &w.enemies[i], d
+        }
+    }
+    if target == nil {
+        w.singTimer = 0
+        return
+    }
+    w.singTimer = w.cooldown
+    from := w.pos.add(vec{0, -8})
+    aim := math.Atan2(target.pos.y-from.y, target.pos.x-from.x)
+    for i := range w.notes {
+        a := aim + (float64(i)-float64(w.notes-1)/2)*0.22
+        w.sung = append(w.sung, note{pos: from, prev: from, vel: vec{math.Cos(a), math.Sin(a)}.mul(200),
+            damage: w.damage, pierce: w.pierce, life: 1.2})
+    }
+    w.events = append(w.events, evSing)
+}
+
+func (w *world) fly(dt float64) {
+    for i := range w.sung {
+        n := &w.sung[i]
+        n.prev = n.pos
+        n.pos = n.pos.add(n.vel.mul(dt))
+        n.life -= dt
+        w.near(n.pos, func(e *enemy) {
+            if n.life <= 0 || e.dead || slices.Contains(n.hit, e.id) ||
+                e.pos.sub(n.pos).len() > kinds[e.kind].radius+3 {
+                return
+            }
+            n.hit = append(n.hit, e.id)
+            w.hurtEnemy(e, n.damage, n.pos.sub(n.vel))
+            if n.pierce--; n.pierce < 0 {
+                n.life = 0
+            }
+        })
+    }
+    w.sung = slices.DeleteFunc(w.sung, func(n note) bool { return n.life <= 0 })
+}
+
+// pickPos returns where pick i of n is.
+func (w *world) pickPos(i, n int, around vec, angle float64) vec {
+    a := angle + float64(i)/float64(n)*2*math.Pi
+    return around.add(vec{math.Cos(a), math.Sin(a) * 0.8}.mul(30)).add(vec{0, -6})
+}
+
+func (w *world) spinPicks(dt float64) {
+    n := w.levels[upPicks]
+    if n == 0 {
+        return
+    }
+    w.pickAngle += 3.4 * dt
+    for i := range n {
+        at := w.pickPos(i, n, w.pos, w.pickAngle)
+        w.near(at, func(e *enemy) {
+            if !e.dead && e.pickHit <= 0 && e.pos.sub(at).len() < kinds[e.kind].radius+6 {
+                e.pickHit = 0.4
+                w.hurtEnemy(e, 1+float64(n)/3, w.pos)
+            }
+        })
+    }
+}
+
+// beatRadius is how far the drummer's beat reaches at its level.
+func (w *world) beatRadius() float64 { return 44 + 12*float64(w.levels[upDrums]) }
+
+func (w *world) drum(dt float64) {
+    lv := w.levels[upDrums]
+    if lv == 0 {
+        return
+    }
+    w.beatTimer -= dt
+    if w.beatTimer > 0 {
+        return
+    }
+    w.beatTimer = 4.6 - 0.6*float64(lv)
+    w.beatFlash, w.shake = 0.4, max(w.shake, 0.12)
+    r := w.beatRadius()
+    for i := range w.enemies {
+        if e := &w.enemies[i]; !e.dead && e.pos.sub(w.pos).len() < r {
+            w.hurtEnemy(e, 1+float64(lv), w.pos)
+            e.knock = e.knock.mul(2)
+        }
+    }
+    w.events = append(w.events, evBeat)
+}
+
+// hurtEnemy hurts e by d, knocking it away from where the hit came from.
+func (w *world) hurtEnemy(e *enemy, d float64, from vec) {
+    e.hp -= d
+    e.flash = 0.12
+    push := 90.0
+    if e.kind == shadow {
+        push = 40
+    }
+    e.knock = e.pos.sub(from).norm().mul(push)
+    w.popups = append(w.popups, popup{pos: e.pos.add(vec{0, -10}), text: strconv.FormatFloat(math.Round(d*10)/10, 'f', -1, 64)})
+    if e.hp > 0 {
+        w.events = append(w.events, evHit)
+        return
+    }
+    e.dead = true
+    w.calmed++
+    w.stones = append(w.stones, stone{pos: e.pos, prev: e.pos, value: kinds[e.kind].stones})
+    w.puffs = append(w.puffs, puff{pos: e.pos})
+    w.events = append(w.events, evKill)
+}
+
+// collect draws in the stones within reach, and levels up.
+func (w *world) collect(dt float64) {
+    for i := range w.stones {
+        s := &w.stones[i]
+        s.prev = s.pos
+        to := w.pos.add(vec{0, -4}).sub(s.pos)
+        d := to.len()
+        if d < w.reach {
+            s.pulled = true
+        }
+        if !s.pulled {
+            continue
+        }
+        if d < 5 {
+            w.xp += s.value
+            w.collected++
+            s.value = 0
+            w.events = append(w.events, evStone)
+            continue
+        }
+        s.pos = s.pos.add(to.norm().mul(min(d, (90+w.speed*1.5)*dt)))
+    }
+    w.stones = slices.DeleteFunc(w.stones, func(s stone) bool { return s.value == 0 })
+    w.levelUp()
+}
+
+func (w *world) levelUp() {
+    if w.state != playing || w.xp < w.xpNext {
+        return
+    }
+    w.xp -= w.xpNext
+    w.level++
+    w.xpNext = 3 + w.level*2
+    w.choices = w.choices[:0]
+    var open, joining []upgrade
+    for u := range upgradeCount {
+        if w.levels[u] >= upgrades[u].max {
+            continue
+        }
+        if upgrades[u].member >= 0 && w.levels[u] == 0 {
+            joining = append(joining, u)
+        } else {
+            open = append(open, u)
+        }
+    }
+    w.rng.Shuffle(len(open), func(i, j int) { open[i], open[j] = open[j], open[i] })
+    w.rng.Shuffle(len(joining), func(i, j int) { joining[i], joining[j] = joining[j], joining[i] })
+    // A bandmate is always among the choices until all have joined.
+    if len(joining) > 0 {
+        w.choices = append(w.choices, joining[0])
+        open = append(open, joining[1:]...)
+        w.rng.Shuffle(len(open), func(i, j int) { open[i], open[j] = open[j], open[i] })
+    }
+    w.choices = append(w.choices, open[:min(3-len(w.choices), len(open))]...)
+    w.rng.Shuffle(len(w.choices), func(i, j int) { w.choices[i], w.choices[j] = w.choices[j], w.choices[i] })
+    if len(w.choices) > 0 {
+        w.state = choosing
+    }
+    w.events = append(w.events, evLevel)
+}
+
+// choose takes the upgrade offered at i.
+func (w *world) choose(i int) {
+    if w.state != choosing || i < 0 || i >= len(w.choices) {
+        return
+    }
+    u := w.choices[i]
+    w.levels[u]++
+    switch u {
+    case upVoice:
+        w.damage++
+    case upTempo:
+        w.cooldown *= 0.8
+    case upHarmony:
+        w.notes++
+    case upBass:
+        w.pierce++
+    case upShoes:
+        w.speed *= 1.12
+    case upEye:
+        w.reach *= 1.45
+    case upBandaid:
+        w.maxHP++
+        w.hp = min(w.hp+2, w.maxHP)
+    }
+    w.state = playing
+    if m := upgrades[u].member; m >= 0 && w.levels[u] == 1 {
+        w.band = append(w.band, m)
+        w.banner, w.bannerTime = memberNames[m]+" joins the band!", 2.5
+        // They come from where the vocalist walked a moment ago.
+        w.events = append(w.events, evJoin)
+    } else {
+        w.events = append(w.events, evChoose)
+    }
+    w.levelUp()
+}
+
+// joined reports whether bandmate m is in the band.
+func (w *world) joined(m int) bool { return slices.Contains(w.band, m) }
+
+// touch hurts the vocalist when an enemy reaches them.
+func (w *world) touch(dt float64) {
+    if w.hurt > 0 {
+        w.hurt -= dt
+        return
+    }
+    w.near(w.pos, func(e *enemy) {
+        if w.hurt > 0 || e.dead || e.pos.sub(w.pos).len() > kinds[e.kind].radius+4 {
+            return
+        }
+        w.hp--
+        w.hurt, w.shake = 1, 0.3
+        w.events = append(w.events, evHurt)
+        for i := range w.enemies {
+            if o := &w.enemies[i]; o.pos.sub(w.pos).len() < 30 {
+                o.knock = o.pos.sub(w.pos).norm().mul(160)
+            }
+        }
+        if w.hp <= 0 {
+            w.state = over
+            w.events = append(w.events, evOver)
+        }
+    })
+}
+
+// age moves on the effects, and forgets the dead.
+func (w *world) age(dt float64) {
+    for i := range w.enemies {
+        e := &w.enemies[i]
+        e.flash -= dt
+        e.pickHit -= dt
+    }
+    w.enemies = slices.DeleteFunc(w.enemies, func(e enemy) bool { return e.dead })
+    for i := range w.puffs {
+        w.puffs[i].t += dt
+    }
+    w.puffs = slices.DeleteFunc(w.puffs, func(p puff) bool { return p.t > 0.32 })
+    for i := range w.popups {
+        w.popups[i].t += dt
+    }
+    w.popups = slices.DeleteFunc(w.popups, func(p popup) bool { return p.t > 0.6 })
+    w.shake = max(w.shake-dt, 0)
+    w.beatFlash = max(w.beatFlash-dt, 0)
+    w.bannerTime = max(w.bannerTime-dt, 0)
+}

@@ -1,0 +1,1205 @@
+// package main
+
+import (
+    "image"
+    "math"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// The painter draws glyphs sharp; the demo blurs its letters as they come
+// and go, as CSS's filter: blur() does. So the letters are rasterized once,
+// before the window opens (ui.Render draws a frame of its own, which must
+// not happen within the window's), and blurred on the CPU as they move.
+
+// sheetScale is the pixels per DIP the letters are rasterized at, to be
+// shrunk to the display's.
+const sheetScale = 4
+
+// Each text of the sheet has its pen sheetPad DIPs right of its cell's
+// left and its baseline sheetBaseline DIPs from the top.
+const sheetPad, sheetBaseline, sheetH = 4, 18, 24
+
+// letterSheet is texts rasterized white on transparent at sheetScale:
+// letters, and whole words as Core Text kerns them.
+type letterSheet struct {
+    img   *image.RGBA
+    cells map[string][2]int // the left and width of each text's cell, in DIPs
+}
+
+// newLetterSheet rasterizes the letters of words, and the words, in font
+// f.
+func newLetterSheet(f ui.Font, words ...string) *letterSheet {
+    ls := &letterSheet{cells: map[string][2]int{}}
+    var texts []string
+    var width int
+    add := func(t string) {
+        if _, ok := ls.cells[t]; ok {
+            return
+        }
+        var adv float32
+        for _, g := range ui.Shape(t, f) {
+            adv = max(adv, g.X+g.Advance)
+        }
+        w := int(math.Ceil(float64(adv))) + 2*sheetPad
+        ls.cells[t] = [2]int{width, w}
+        texts = append(texts, t)
+        width += w
+    }
+    for _, w := range words {
+        add(w)
+        for _, r := range w {
+            add(string(r))
+        }
+    }
+    view := func(c *ui.Context) {
+        c.Root().Background(ui.Transparent)
+        ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
+            for _, t := range texts {
+                p.Glyphs(ui.Shape(t, f), float32(ls.cells[t][0]+sheetPad), sheetBaseline, ui.Hex("#ffffff"))
+            }
+        })
+    }
+    ls.img = ui.Render(view, width, sheetH, sheetScale)
+    return ls
+}
+
+// blurred returns text t of the sheet blurred by sigma DIPs at scale
+// pixels per DIP, in color c, and where its top left corner is from the
+// text's pen on its baseline, in DIPs.
+func (ls *letterSheet) blurred(t string, scale, sigma float32, c ui.Color) (*ui.Bitmap, float32, float32) {
+    cell, ok := ls.cells[t]
+    if !ok {
+        return nil, 0, 0
+    }
+    // The cell, shrunk to the display's pixels: each pixel the mean of the
+    // sheet's under it.
+    k := float64(sheetScale) / float64(scale)
+    nw, nh := int(math.Ceil(float64(cell[1])*float64(scale))), int(math.Ceil(sheetH*float64(scale)))
+    pad := int(math.Ceil(float64(3 * sigma * scale)))
+    w, h := nw+2*pad, nh+2*pad
+    cov := make([]float32, w*h)
+    x0, sw, sh := cell[0]*sheetScale, cell[1]*sheetScale, sheetH*sheetScale
+    for y := range nh {
+        for x := range nw {
+            sx0, sy0 := float64(x)*k, float64(y)*k
+            var sum, area float64
+            for sy := int(sy0); float64(sy) < sy0+k && sy < sh; sy++ {
+                for sx := int(sx0); float64(sx) < sx0+k && sx < sw; sx++ {
+                    // The share of the sheet's pixel under the display's.
+                    fx := min(float64(sx+1), sx0+k) - max(float64(sx), sx0)
+                    fy := min(float64(sy+1), sy0+k) - max(float64(sy), sy0)
+                    a := fx * fy
+                    sum += a * float64(ls.img.Pix[sy*ls.img.Stride+(x0+sx)*4+3])
+                    area += a
+                }
+            }
+            if area > 0 {
+                cov[(y+pad)*w+x+pad] = float32(sum / area / 255)
+            }
+        }
+    }
+    gaussian(cov, w, h, sigma*scale)
+    img := image.NewRGBA(image.Rect(0, 0, w, h))
+    for j, a := range cov {
+        a *= float32(c.A) / 255
+        img.Pix[j*4] = uint8(float32(c.R)*a + 0.5)
+        img.Pix[j*4+1] = uint8(float32(c.G)*a + 0.5)
+        img.Pix[j*4+2] = uint8(float32(c.B)*a + 0.5)
+        img.Pix[j*4+3] = uint8(255*a + 0.5)
+    }
+    return ui.NewBitmap(img), -sheetPad - float32(pad)/scale, -sheetBaseline - float32(pad)/scale
+}
+
+// gaussian blurs the w×h coverage in place by sigma pixels, rows then
+// columns.
+func gaussian(cov []float32, w, h int, sigma float32) {
+    if sigma < 0.01 {
+        return
+    }
+    r := int(math.Ceil(float64(3 * sigma)))
+    kernel := make([]float32, 2*r+1)
+    var sum float32
+    for i := range kernel {
+        d := float64(i - r)
+        kernel[i] = float32(math.Exp(-d * d / (2 * float64(sigma*sigma))))
+        sum += kernel[i]
+    }
+    for i := range kernel {
+        kernel[i] /= sum
+    }
+    tmp := make([]float32, len(cov))
+    for y := range h {
+        for x := range w {
+            var v float32
+            for i, kv := range kernel {
+                if xx := x + i - r; xx >= 0 && xx < w {
+                    v += kv * cov[y*w+xx]
+                }
+            }
+            tmp[y*w+x] = v
+        }
+    }
+    for y := range h {
+        for x := range w {
+            var v float32
+            for i, kv := range kernel {
+                if yy := y + i - r; yy >= 0 && yy < h {
+                    v += kv * tmp[yy*w+x]
+                }
+            }
+            cov[y*w+x] = v
+        }
+    }
+}
+
+// package main
+
+import (
+    "github.com/egoist/mygo/ui"
+)
+
+// word is a text shaped letter by letter, as Chrome lays out the demo's
+// labels, whose letters animate each in its own element: each at its own
+// advance, without the kerning and tracking Core Text adds between them.
+type word struct {
+    letters [][]ui.Glyph
+    x       []float32 // where each letter starts
+    width   float32
+}
+
+type wordKey struct {
+    s    string
+    font ui.Font
+}
+
+var words = map[wordKey]word{}
+
+// shapeWord returns s shaped in f, once.
+func shapeWord(s string, f ui.Font) word {
+    k := wordKey{s, f}
+    if w, ok := words[k]; ok {
+        return w
+    }
+    var w word
+    for _, r := range s {
+        g := ui.Shape(string(r), f)
+        w.letters = append(w.letters, g)
+        w.x = append(w.x, w.width)
+        for _, gl := range g {
+            w.width += gl.Advance
+        }
+    }
+    words[k] = w
+    return w
+}
+
+// kerned returns s shaped as a whole, kerned, as Chrome lays out the
+// demo's plain text, once.
+func kerned(s string, f ui.Font) word {
+    k := wordKey{"\x00" + s, f}
+    if w, ok := words[k]; ok {
+        return w
+    }
+    g := ui.Shape(s, f)
+    w := word{letters: [][]ui.Glyph{g}, x: []float32{0}}
+    for _, gl := range g {
+        w.width = max(w.width, gl.X+gl.Advance)
+    }
+    words[k] = w
+    return w
+}
+
+// drawWord draws w from x on the baseline at y.
+func drawWord(p *ui.Painter, w word, x, y float32, c ui.Color) {
+    for i, g := range w.letters {
+        p.Glyphs(g, x+w.x[i], y, c)
+    }
+}
+
+// The brain of Lucide 0.4, whose hemispheres close, so that they fill: 24
+// units square, stroked 2 units wide with round caps and joins.
+var (
+    brainPaths = parsePaths(
+        "M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z",
+        "M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z",
+        "M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4",
+        "M17.599 6.5a3 3 0 0 0 .399-1.375",
+        "M6.003 5.125A3 3 0 0 0 6.401 6.5",
+        "M3.477 10.896a4 4 0 0 1 .585-.396",
+        "M19.938 10.5a4 4 0 0 1 .585.396",
+        "M6 18a4 4 0 0 1-1.967-.516",
+        "M19.967 17.484A4 4 0 0 1 18 18",
+    )
+)
+
+func parsePaths(ds ...string) []svgPath {
+    out := make([]svgPath, len(ds))
+    for i, d := range ds {
+        out[i] = parseSVGPath(d)
+    }
+    return out
+}
+
+// icon returns paths as a ui.Path size DIPs square centered on (cx, cy).
+func icon(paths []svgPath, cx, cy, size float32) *ui.Path {
+    var out ui.Path
+    s := size / 24
+    for _, sp := range paths {
+        sp.appendTo(&out, cx-12*s, cy-12*s, s)
+    }
+    return &out
+}
+
+// The help button is a question mark in a circle of 1 DIP.
+var helpFont = ui.Font{Family: "system-ui", Size: 8.8, Weight: 600, Antialiased: true}
+
+// drawHelp draws the help button, centered on (cx, cy).
+func drawHelp(p *ui.Painter, cx, cy float32, c ui.Color) {
+    var ring ui.Path
+    ring.Circle(cx, cy, helpRadius-0.5)
+    p.StrokePath(&ring, 1, c)
+    // The mark, centered in its line as CSS centers it.
+    g := ui.Shape("?", helpFont)
+    m := helpFont.Metrics()
+    p.Glyphs(g, cx+helpMarkDX-g[0].Advance/2, cy+(m.Ascent-m.Descent)/2, c)
+}
+
+// drawBrain draws the brain filled with fill and outlined in stroke.
+func drawBrain(p *ui.Painter, cx, cy, size float32, fill, stroke ui.Color) {
+    p.FillPath(icon(brainPaths[:2], cx, cy, size), fill)
+    p.StrokePath(icon(brainPaths, cx, cy, size), 2*size/24, stroke)
+}
+
+// package main
+
+import (
+    "math"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// The window shows the demo's frame: the card a little above the middle.
+const (
+    windowW, windowH = 472, 258
+    cardW, cardH     = 220, 129.5
+    cardY            = 62 // from the top of the window
+)
+
+// The card's parts, in DIPs from its top left corner, as the demo's page
+// lays them out.
+const (
+    cardRadius = 8
+
+    titleSize     = 13.25
+    titleBaseline = 26
+    effortX       = 12.2
+    valueX        = 54.6
+
+    helpX, helpY, helpRadius = 200, 20.9, 6
+    helpMarkDX               = 0.3
+
+    labelSize     = 12
+    labelBaseline = 60.4
+    fasterX       = 12.1
+    smarterRight  = 208.1
+
+    trackX, trackY, trackW, trackH, trackRadius = 12, 75, 196, 20, 5
+
+    // The ticks of the levels, 34.8 DIPs apart; the second, the one
+    // recommended, is a bar.
+    tickX, tickGap, tickSize = 23, 34.8, 3.0
+    barH                     = 10
+
+    recommendedX, recommendedBaseline = 24.6, 114
+
+    // The thumb's center goes 36 DIPs a level from stopX.
+    stopX, stopGap = 20, 36
+    brainSize      = 24
+    galaxyBrain    = 32.0 // the brain's size in Galaxy
+    galaxyBrainY   = 85.1
+    brainY         = 85.5 // the brain's center
+
+    // The fill ends under the brain, short of its center.
+    fillInset = 10
+)
+
+var levels = []string{"Low", "Medium", "High", "Extra", "Max", "Galaxy"}
+
+const galaxy = 5
+
+var (
+    pageColor      = ui.Hex("#101010")
+    cardColor      = ui.Hex("#171717")
+    borderColor    = ui.Hex("#262626")
+    trackColor     = ui.Hex("#262626")
+    titleColor     = ui.Hex("#767676")
+    valueColor     = ui.Hex("#e5e5e5")
+    labelColor     = ui.Hex("#6f6f6f")
+    recommendColor = ui.Hex("#777777")
+    dotColor       = ui.Hex("#525252")
+    barColor       = ui.Hex("#5f5f5f")
+    brainFill      = ui.Hex("#fd92ba")
+    brainStroke    = ui.Hex("#611836")
+
+    // The fill shows a gradient across the whole track, pink to blue
+    // violet, more opaque toward the thumb.
+    fillFrom, fillTo         = ui.Hex("#9f5a7a"), ui.Hex("#6958a7")
+    fillAlpha        float32 = 0.071
+)
+
+// The thumb eases to a level as CSS's cubic-bezier(0.19, 1, 0.22, 1)
+// does, in half a second.
+const moveTime = 500 * time.Millisecond
+
+var moveEase = cubicBezier(0.19, 1, 0.22, 1)
+
+// The label's letters come in one after another, rising, sharpening and
+// fading in, as CSS's ease eases them; the old label goes up, blurs and
+// fades out at once.
+const (
+    inStagger = 14500 * time.Microsecond
+    inTime    = 320 * time.Millisecond
+    outDelay  = 25 * time.Millisecond
+    outTime   = 355 * time.Millisecond
+
+    inY, inBlur   = 3.0, 1.8
+    outY, outBlur = 3.4, 1.87
+)
+
+var labelEase = cubicBezier(0.25, 0.1, 0.25, 1)
+
+// slider is the demo's state: the level chosen, and the moves and changes
+// still animating.
+type slider struct {
+    value float64 // the level SliderBase sets, 0 to 5
+
+    level   int       // the level the thumb goes to
+    from    float64   // where the thumb was when it set off
+    movedAt time.Time // when it set off
+
+    prev      int       // the level the label showed before
+    changedAt time.Time // when the label changed
+
+    galaxyAt, galaxyLeft time.Time // when the slider went Galaxy, and left it
+
+    sheet *letterSheet // the label's letters, for blurring them
+
+    // While the pointer holds the thumb, it stays under the pointer, at
+    // held levels, and the level is the nearest; let go, it eases there.
+    holding bool
+    held    float64
+}
+
+func newSlider() *slider {
+    return &slider{sheet: newLetterSheet(titleFont, levels...)}
+}
+
+var (
+    titleFont = ui.Font{Family: "system-ui", Size: titleSize, Antialiased: true}
+    labelFont = ui.Font{Family: "system-ui", Size: labelSize, Antialiased: true}
+)
+
+// thumb returns where the thumb is at t, in levels, and whether it is
+// still moving.
+func (s *slider) thumb(t time.Time) (float64, bool) {
+    if s.holding {
+        return s.held, false
+    }
+    k := float64(t.Sub(s.movedAt)) / float64(moveTime)
+    if s.movedAt.IsZero() || k >= 1 {
+        return float64(s.level), false
+    }
+    return s.from + (float64(s.level)-s.from)*moveEase(max(k, 0)), true
+}
+
+// setLevel sends the thumb to level l at t.
+func (s *slider) setLevel(l int, t time.Time) {
+    if l == s.level {
+        return
+    }
+    s.from, _ = s.thumb(t)
+    s.prev, s.changedAt = s.level, t
+    switch {
+    case l == galaxy:
+        s.galaxyAt, s.galaxyLeft = t, time.Time{}
+    case s.level == galaxy:
+        s.galaxyLeft = t
+    }
+    s.level, s.movedAt = l, t
+    s.value = float64(l)
+}
+
+// hold puts the thumb under the pointer, at pos levels, at t.
+func (s *slider) hold(pos float64, t time.Time) {
+    s.holding, s.held = true, min(max(pos, 0), galaxy)
+    s.setLevel(int(math.Round(s.held)), t)
+}
+
+// release lets the thumb go at t, to ease from where it was held to its
+// level.
+func (s *slider) release(t time.Time) {
+    if s.holding {
+        s.holding = false
+        s.from, s.movedAt = s.held, t
+    }
+}
+
+func (s *slider) view(c *ui.Context) {
+    c.Root().Background(pageColor)
+    w, h := c.Size()
+    // Centered across, on whole DIPs so that the card's edges are crisp.
+    ox, oy := float32(math.Round(float64(w-cardW)/2)), float32(math.Round(float64(cardY+(h-windowH)/2)))
+    ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
+        t := p.Now()
+        if s.drawCard(p, ox, oy, t) {
+            p.AnimationFrame()
+        }
+    })
+    // The title bar, under the window controls, drags the window.
+    bar := c.TitleBar()
+    ui.Box(c).Absolute().Left(0).Top(0).Size(w, max(bar.Height, 32)).DragWindow()
+    // The slider takes the keys, as assistive technology sees it, and
+    // the pointer across the track; its content box spans the thumb's
+    // travel. A drag moves the thumb with the pointer rather than from
+    // level to level.
+    sb := ui.SliderBase(c, &s.value, 0, galaxy).Step(1).FocusRing(false).Absolute().
+        Left(ox+trackX).Top(oy+trackY-6).Size(trackW, trackH+12).PaddingX(stopX - trackX)
+    t := c.Now()
+    if sb.Changed() && !s.holding {
+        s.setLevel(int(math.Round(s.value)), t)
+    }
+    if _, _, held := sb.Dragged(); held {
+        x, _, _ := sb.PointerPosition()
+        s.hold(float64(x-(stopX-trackX))/stopGap, t)
+    } else {
+        s.release(t)
+    }
+}
+
+// drawCard draws the card with its top left corner at (ox, oy), as it is
+// at t, and reports whether it is still animating.
+func (s *slider) drawCard(p *ui.Painter, ox, oy float32, t time.Time) bool {
+    pos, moving := s.thumb(t)
+    g := s.galaxyLevel(t)
+    secs := t.Sub(s.galaxyAt).Seconds()
+    if g > 0 {
+        moving = true
+    }
+    dx, dy := s.shakeAt(t)
+    ox, oy = ox+dx, oy+dy
+
+    // The card, as CSS rounds it, with a 1 DIP border, on Tailwind's
+    // shadow-lg.
+    card := ui.Rect{X: ox, Y: oy, W: cardW, H: cardH}
+    p.Shadow(card, cardRadius, 0, 10, 15, -3, ui.RGBA(0, 0, 0, 0.1))
+    p.Shadow(card, cardRadius, 0, 4, 6, -4, ui.RGBA(0, 0, 0, 0.1))
+    var path ui.Path
+    roundRect(&path, ox, oy, cardW, cardH, cardRadius)
+    p.FillPath(&path, borderColor)
+    path = ui.Path{}
+    roundRect(&path, ox+1, oy+1, cardW-2, cardH-2, cardRadius-1)
+    p.FillPath(&path, cardColor)
+
+    drawWord(p, kerned("Effort", titleFont), ox+effortX, oy+titleBaseline, titleColor)
+    if s.drawLabel(p, ox+valueX, oy+titleBaseline, t) {
+        moving = true
+    }
+    drawHelp(p, ox+helpX, oy+helpY, titleColor)
+    drawWord(p, kerned("Faster", labelFont), ox+fasterX, oy+labelBaseline, labelColor)
+    smarter := kerned("Smarter", labelFont)
+    drawWord(p, smarter, ox+smarterRight-smarter.width, oy+labelBaseline, labelColor)
+
+    // The track, and the fill up to the thumb.
+    path = ui.Path{}
+    roundRect(&path, ox+trackX, oy+trackY, trackW, trackH, trackRadius)
+    p.FillPath(&path, trackColor)
+    thumbX := float32(stopX + stopGap*pos)
+    if end := thumbX - fillInset; end > trackX {
+        w := end - trackX
+        path = ui.Path{}
+        roundRect(&path, ox+trackX, oy+trackY, w, trackH, min(trackRadius, w/2))
+        p.FillPathGradient(&path, ui.LinearGradient{From: fillFrom, To: fillTo, Angle: 90, End: trackW / w, Oklab: true})
+        p.FillPathGradient(&path, ui.LinearGradient{From: trackColor.Alpha(1 - fillAlpha), To: trackColor.Alpha(0), Angle: 90})
+    }
+    gt := g
+    if s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
+        gt = min(float32(t.Sub(s.galaxyAt))/float32(trackIn), 1)
+    }
+    drawGalaxyTrack(p, ox, oy, thumbX, gt, secs)
+
+    // The ticks.
+    for i := range len(levels) {
+        x := ox + tickX + tickGap*float32(i)
+        if i == 1 {
+            var bar ui.Path
+            roundRect(&bar, x-tickSize/2, oy+trackY+trackH/2-barH/2, tickSize, barH, tickSize/2)
+            p.FillPath(&bar, barColor.Mix(ui.Hex("#c8c4dc"), g))
+            continue
+        }
+        var dot ui.Path
+        dot.Circle(x, oy+trackY+trackH/2, tickSize/2)
+        p.FillPath(&dot, dotColor.Alpha(1-g))
+    }
+    drawWord(p, kerned("Recommended", labelFont), ox+recommendedX, oy+recommendedBaseline, recommendColor)
+
+    // The brain, and in Galaxy its rays and glow behind it, the burst
+    // and the flash over it. In Galaxy the brain grows by a third, a
+    // little past it at first.
+    grow := float32(1 + (galaxyBrain/brainSize-1)*backOut(float64(g)))
+    bx, by := ox+thumbX, oy+brainY+(galaxyBrainY-brainY)*g
+    if g > 0 {
+        drawRays(p, bx, by, g, secs)
+        drawGlow(p, bx, by, 34, ui.Hex("#7c74ff"), 0.4*g)
+    }
+    if g < 1 {
+        drawBrain(p, bx, by, brainSize*grow, brainFill, brainStroke)
+    }
+    drawGalaxyBrain(p, bx, by, brainSize*grow, g)
+    if g > 0 {
+        drawSparkles(p, bx, by, g, secs)
+    }
+    if s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
+        since := t.Sub(s.galaxyAt)
+        drawBurst(p, bx, by, float32(since)/float32(burstTime))
+        if k := float32(since) / float32(flashTime); k < 1 {
+            drawGlow(p, bx, by, 44, ui.Hex("#f4f2ff"), 0.6*float32(math.Pow(float64(1-k), 1.6)))
+        }
+    }
+    return moving
+}
+
+// drawLabel draws the level's label, and the last one while it goes, with
+// the pen at x on the baseline at y, and reports whether they move.
+func (s *slider) drawLabel(p *ui.Painter, x, y float32, t time.Time) bool {
+    since := t.Sub(s.changedAt)
+    if s.changedAt.IsZero() || since >= outDelay+outTime && since >= inStagger*time.Duration(len(levels[s.level])-1)+inTime {
+        drawWord(p, shapeWord(levels[s.level], titleFont), x, y, labelColorOf(levels[s.level]))
+        return false
+    }
+    // text draws str with its pen at x in color c, k opaque, as glyphs or
+    // blurred.
+    text := func(str string, glyphs []ui.Glyph, x float32, c ui.Color, k, dy, blur float32) {
+        if k <= 0 {
+            return
+        }
+        c = c.Alpha(k)
+        if blur*p.Scale() < 0.05 {
+            p.Glyphs(glyphs, x, y+dy, c)
+            return
+        }
+        bmp, bx, by := s.sheet.blurred(str, p.Scale(), blur, c)
+        if bmp != nil {
+            bw, bh := bmp.Size()
+            p.Image(bmp, ui.Rect{X: x + bx, Y: y + dy + by, W: float32(bw) / p.Scale(), H: float32(bh) / p.Scale()}, ui.FillBox)
+        }
+    }
+    // The old label goes as a whole, kerned, as a text of its own.
+    old := levels[s.prev]
+    k := float32(labelEase(float64(since-outDelay) / float64(outTime)))
+    text(old, ui.Shape(old, titleFont), x, labelColorOf(old), 1-k, -outY*k, outBlur*k)
+    // The new one comes letter by letter.
+    cur := shapeWord(levels[s.level], titleFont)
+    c := labelColorOf(levels[s.level])
+    for i, r := range []rune(levels[s.level]) {
+        k := float32(labelEase(float64(since-inStagger*time.Duration(i)) / float64(inTime)))
+        text(string(r), cur.letters[i], x+cur.x[i], c, k, inY*(1-k), inBlur*(1-k))
+    }
+    return true
+}
+
+// backOut eases to 1 a little past it, as CSS's cubic-bezier(0.34, 1.56,
+// 0.64, 1) does.
+var backOut = cubicBezier(0.34, 1.56, 0.64, 1)
+
+// labelColorOf returns the color of a level's label: Galaxy's is sky blue.
+func labelColorOf(label string) ui.Color {
+    if label == levels[galaxy] {
+        return galaxyLabel
+    }
+    return valueColor
+}
+
+// roundRect adds a rectangle with corners rounded by circles of radius r,
+// as CSS's border-radius rounds them (the painter's rounded rectangles
+// curve continuously on macOS, as AppKit's do).
+func roundRect(p *ui.Path, x, y, w, h, r float32) {
+    const k = 1 - 0.5522847498
+    p.MoveTo(x+r, y)
+    p.LineTo(x+w-r, y)
+    p.CubeTo(x+w-r*k, y, x+w, y+r*k, x+w, y+r)
+    p.LineTo(x+w, y+h-r)
+    p.CubeTo(x+w, y+h-r*k, x+w-r*k, y+h, x+w-r, y+h)
+    p.LineTo(x+r, y+h)
+    p.CubeTo(x+r*k, y+h, x, y+h-r*k, x, y+h-r)
+    p.LineTo(x, y+r)
+    p.CubeTo(x, y+r*k, x+r*k, y, x+r, y)
+    p.Close()
+}
+
+// cubicBezier returns CSS's cubic-bezier(x1, y1, x2, y2) timing function.
+func cubicBezier(x1, y1, x2, y2 float64) func(float64) float64 {
+    curve := func(a, b, s float64) float64 { return 3*a*s*(1-s)*(1-s) + 3*b*s*s*(1-s) + s*s*s }
+    return func(t float64) float64 {
+        if t <= 0 || t >= 1 {
+            return min(max(t, 0), 1)
+        }
+        // Newton's method for the s at which the curve is at t, then
+        // bisection where it stalls.
+        s := t
+        for range 8 {
+            x := curve(x1, x2, s) - t
+            d := 3*x1*(1-s)*(1-s) + 6*(x2-x1)*s*(1-s) + 3*(1-x2)*s*s
+            if math.Abs(x) < 1e-7 || math.Abs(d) < 1e-6 {
+                break
+            }
+            s -= x / d
+        }
+        lo, hi := 0.0, 1.0
+        for range 40 {
+            if x := curve(x1, x2, s); math.Abs(x-t) < 1e-7 {
+                break
+            } else if x < t {
+                lo = s
+            } else {
+                hi = s
+            }
+            s = (lo + hi) / 2
+        }
+        return curve(y1, y2, s)
+    }
+}
+
+// package main
+
+import (
+    "image"
+    "math"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// Past Max, the slider goes Galaxy: the brain turns blue violet in a burst
+// of pixels and a flash, the card shakes, the track fills with twinkling
+// pixels, and dotted rays stream out of the brain.
+
+var (
+    galaxyStroke              = ui.Hex("#22137c")
+    galaxyFrom, galaxyTo      = ui.Hex("#8b91fd"), ui.Hex("#b781f3")
+    galaxyTrack, galaxyTrack2 = ui.Hex("#0f0a21"), ui.Hex("#3b2a78")
+    galaxyLabel               = ui.Hex("#8fd0f6")
+
+    // The colors of the pixels, the burst's and the rays'.
+    pixelColors = []ui.Color{
+        ui.Hex("#f472b6"), ui.Hex("#c084fc"), ui.Hex("#a78bfa"), ui.Hex("#818cf8"),
+        ui.Hex("#67e8f9"), ui.Hex("#7dd3fc"), ui.Hex("#f5f3ff"), ui.Hex("#e9d5ff"),
+    }
+    burstColors = []ui.Color{
+        ui.Hex("#5b3cf0"), ui.Hex("#67e8f9"), ui.Hex("#ffffff"), ui.Hex("#f472b6"), ui.Hex("#a78bfa"),
+    }
+    rayColors = []ui.Color{ui.Hex("#5fb4bd"), ui.Hex("#9a9aac"), ui.Hex("#b3a8f0")}
+)
+
+const (
+    galaxyIn   = 160 * time.Millisecond // the brain's colors change
+    galaxyOut  = 250 * time.Millisecond // everything fades on leaving
+    burstTime  = 650 * time.Millisecond
+    flashTime  = 550 * time.Millisecond
+    trackIn    = 50 * time.Millisecond // the pixels fill the track at once
+    pixelPitch = 4                     // the pixels of the track, 3 DIPs square
+)
+
+// shake is how far the card jumps in the frames after Galaxy starts, a
+// 60th of a second apart, as the demo's card does, in DIPs.
+var shake = [][2]float32{
+    {0.75, 1}, {-0.78, 0.3}, {0.9, -1.03}, {0.4, 0.37}, {0.25, 0}, {0.15, -0.2},
+    {0.15, 0.32}, {-0.5, -0.22}, {-0.22, 0}, {0.15, -0.25}, {-0.3, 0.35},
+    {-0.22, -0.15}, {-0.15, -0.08}, {-0.05, -0.02},
+}
+
+// hash returns a number from 0 to 1 that only depends on its arguments.
+func hash(a, b, c int) float32 {
+    h := uint32(a)*0x9e3779b1 ^ uint32(b)*0x85ebca77 ^ uint32(c)*0xc2b2ae3d
+    h ^= h >> 15
+    h *= 0x2c1b3c6d
+    h ^= h >> 12
+    h *= 0x297a2d39
+    h ^= h >> 15
+    return float32(h&0xffffff) / 0xffffff
+}
+
+// twinkle is how lit a pixel seeded by a and b is at t seconds: it blinks
+// on and off at a pace of its own.
+func twinkle(a, b int, t float64) float32 {
+    period := 0.7 + 1.1*float64(hash(a, b, 1))
+    phase := float64(hash(a, b, 2))
+    k := math.Mod(t/period+phase, 1)
+    // Lit for part of each period, easing in and out.
+    on := 0.35 + 0.4*float64(hash(a, b, 3))
+    if k > on {
+        return 0
+    }
+    return float32(math.Sin(k / on * math.Pi))
+}
+
+// galaxyLevel returns how far into Galaxy the slider is at t: 0 out of
+// it, 1 in it, and between while the brain changes.
+func (s *slider) galaxyLevel(t time.Time) float32 {
+    if s.galaxyAt.IsZero() {
+        return 0
+    }
+    if !s.galaxyLeft.IsZero() {
+        k := float32(t.Sub(s.galaxyLeft)) / float32(galaxyOut)
+        return max(1-k, 0)
+    }
+    return min(float32(t.Sub(s.galaxyAt))/float32(galaxyIn), 1)
+}
+
+// shakeAt returns how far the card is off its place at t.
+func (s *slider) shakeAt(t time.Time) (float32, float32) {
+    if s.galaxyAt.IsZero() || !s.galaxyLeft.IsZero() {
+        return 0, 0
+    }
+    f := t.Sub(s.galaxyAt).Seconds() * 60
+    i := int(f)
+    if f < 0 || i >= len(shake) {
+        return 0, 0
+    }
+    a, b := shake[i], [2]float32{}
+    if i+1 < len(shake) {
+        b = shake[i+1]
+    }
+    k := float32(f - float64(i))
+    return a[0] + (b[0]-a[0])*k, a[1] + (b[1]-a[1])*k
+}
+
+// drawGalaxyTrack draws the track's fill in Galaxy, up to the thumb at
+// thumbX: deep violet, with a grid of pixels shimmering, dim far from the
+// brain and bright next to it.
+func drawGalaxyTrack(p *ui.Painter, ox, oy, thumbX, g float32, secs float64) {
+    end := thumbX - fillInset
+    if end <= trackX || g <= 0 {
+        return
+    }
+    var path ui.Path
+    roundRect(&path, ox+trackX, oy+trackY, end-trackX, trackH, trackRadius)
+    p.FillPathGradient(&path, ui.LinearGradient{From: galaxyTrack.Alpha(g), To: galaxyTrack2.Alpha(g), Angle: 90, Oklab: true})
+    cols := int((thumbX - trackX - 2) / pixelPitch)
+    for c := range cols {
+        x := trackX + 0.5 + float32(c)*pixelPitch
+        u := (x - trackX) / (thumbX - trackX) // toward the brain
+        for r := range 5 {
+            if hash(c, r, 0) > 0.45+u {
+                continue // gaps, far from the brain
+            }
+            bright := 0.12 + 0.88*smoothstep(0.3, 0.95, u)
+            a := bright * (0.5 + 0.5*shimmer(c, r, secs)) * g
+            if a < 0.03 {
+                continue
+            }
+            color := pixelColors[int(hash(c, r, 4)*float32(len(pixelColors)))%len(pixelColors)]
+            p.Fill(ui.Rect{X: ox + x, Y: oy + trackY + 0.5 + float32(r)*pixelPitch, W: 3, H: 3}, color.Alpha(a), 0.8)
+        }
+    }
+}
+
+// shimmer is how bright a pixel seeded by a and b is at t seconds, from 0
+// to 1, waving at a pace of its own.
+func shimmer(a, b int, t float64) float32 {
+    period := 0.5 + float64(hash(a, b, 1))
+    return float32(0.5 + 0.5*math.Sin(2*math.Pi*(t/period+float64(hash(a, b, 2)))))
+}
+
+func smoothstep(lo, hi, x float32) float32 {
+    k := min(max((x-lo)/(hi-lo), 0), 1)
+    return k * k * (3 - 2*k)
+}
+
+// drawRays draws the dotted rays streaming out of the brain centered on
+// (cx, cy).
+func drawRays(p *ui.Painter, cx, cy, g float32, secs float64) {
+    const rays, from = 16, 19
+    for i := range rays {
+        angle := (float64(i) + 0.4*float64(hash(i, 0, 5))) * 2 * math.Pi / rays
+        length := 10 + 26*hash(i, 0, 6)*hash(i, 0, 12)
+        sin, cos := math.Sincos(angle)
+        for d := float32(from); d < from+length; d += 2 {
+            k := (d - from) / length // along the ray
+            lit := 0.4 + 0.6*twinkle(i, int(d), secs*1.6)
+            a := (1 - k) * 0.65 * lit * g
+            if a < 0.03 {
+                continue
+            }
+            color := rayColors[int(hash(i, int(d), 7)*float32(len(rayColors)))%len(rayColors)]
+            x, y := cx+d*float32(cos), cy+d*float32(sin)
+            p.Fill(ui.Rect{X: x - 0.5, Y: y - 0.5, W: 1, H: 1}, color.Alpha(a), 0)
+        }
+    }
+}
+
+// drawBurst draws the ring of pixels bursting out of the brain centered
+// on (cx, cy), k into the burst.
+func drawBurst(p *ui.Painter, cx, cy, k float32) {
+    if k <= 0 || k >= 1 {
+        return
+    }
+    const n = 28
+    e := float32(1 - math.Pow(float64(1-k), 3))
+    for i := range n {
+        angle := (float64(i) + 0.3*float64(hash(i, 1, 8))) * 2 * math.Pi / n
+        r := 11 + (6+12*hash(i, 1, 9))*e
+        sin, cos := math.Sincos(angle)
+        color := burstColors[i%len(burstColors)]
+        size := float32(2)
+        x, y := cx+r*float32(cos)*1.05, cy+r*float32(sin)*0.95
+        p.Fill(ui.Rect{X: x - size/2, Y: y - size/2, W: size, H: size}, color.Alpha(1-k*k), 0)
+    }
+}
+
+// drawSparkles draws the pixels glinting on the brain.
+func drawSparkles(p *ui.Painter, cx, cy, g float32, secs float64) {
+    for i := range 10 {
+        x := cx - 10 + 20*hash(i, 2, 10)
+        y := cy - 9 + 18*hash(i, 2, 11)
+        a := twinkle(i, 99, secs*1.3) * g
+        if a < 0.05 {
+            continue
+        }
+        color := ui.Hex("#ffffff")
+        if i%3 == 0 {
+            color = ui.Hex("#7dd3fc")
+        }
+        p.Fill(ui.Rect{X: x - 0.75, Y: y - 0.75, W: 1.5, H: 1.5}, color.Alpha(a), 0)
+    }
+}
+
+// glows are soft round glows, white, at a few opacities: the painter has
+// no blur of shapes, so a glow is a bitmap.
+var glows = map[int]*ui.Bitmap{}
+
+const glowSteps = 32
+
+// drawGlow draws a soft glow of color c and opacity a, radius r DIPs,
+// centered on (cx, cy).
+func drawGlow(p *ui.Painter, cx, cy, r float32, c ui.Color, a float32) {
+    step := int(a*glowSteps + 0.5)
+    if step <= 0 {
+        return
+    }
+    key := step<<24 | int(c.R)<<16 | int(c.G)<<8 | int(c.B)
+    bmp := glows[key]
+    if bmp == nil {
+        const n = 96
+        img := image.NewRGBA(image.Rect(0, 0, n, n))
+        alpha := float64(step) / glowSteps
+        for y := range n {
+            for x := range n {
+                dx, dy := (float64(x)+0.5)/n*2-1, (float64(y)+0.5)/n*2-1
+                d2 := dx*dx + dy*dy
+                v := alpha * math.Exp(-d2*4.5) * math.Max(0, 1-d2)
+                i := img.PixOffset(x, y)
+                img.Pix[i] = uint8(float64(c.R)*v + 0.5)
+                img.Pix[i+1] = uint8(float64(c.G)*v + 0.5)
+                img.Pix[i+2] = uint8(float64(c.B)*v + 0.5)
+                img.Pix[i+3] = uint8(255*v + 0.5)
+            }
+        }
+        bmp = ui.NewBitmap(img)
+        glows[key] = bmp
+    }
+    p.Image(bmp, ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, ui.FillBox)
+}
+
+// drawGalaxyBrain draws the brain in Galaxy's colors, g of the way there.
+func drawGalaxyBrain(p *ui.Painter, cx, cy, size, g float32) {
+    if g <= 0 {
+        return
+    }
+    p.FillPathGradient(icon(brainPaths[:2], cx, cy, size), ui.LinearGradient{From: galaxyFrom.Alpha(g), To: galaxyTo.Alpha(g), Angle: 135, Oklab: true})
+    p.StrokePath(icon(brainPaths, cx, cy, size), 2*size/24, galaxyStroke.Alpha(g))
+}
+
+// Effort-slider redraws ozzy's "galaxy brain effort slider" demo
+// (https://x.com/ozzyxs1a/status/2107523169649389677) in native UI: a
+// card whose slider steps from Low to Max with a brain for a thumb, and
+// past Max into Galaxy, where the brain bursts, the card shakes, the track
+// fills with twinkling pixels and dotted rays stream out of the brain.
+//
+//    go run ./examples/effort-slider
+//
+// Drag the brain, click the track or press the arrow keys. The demo is a
+// web page, so the card draws as Chrome draws it: the system font without
+// font smoothing (Font.Antialiased), CSS's round corners, filter: blur()
+// on the letters of the level as they change.
+// package main
+
+import (
+    "log"
+
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui"
+)
+
+func main() {
+    s := newSlider()
+    // The demo is dark whatever the system's appearance, and so are the
+    // window controls over it: on Windows and Linux they draw light on
+    // the dark page.
+    mygo.Theme.SetSource(mygo.ThemeDark)
+    mygo.App.WhenReady(func() {
+        mygo.NewWindow(mygo.WindowOptions{
+            Title:  "Effort",
+            Width:  windowW,
+            Height: windowH,
+            // The card floats on the page's background, under the window
+            // controls: the traffic lights on macOS, minimize, maximize and
+            // close on Windows, the desktop's buttons on Linux.
+            TitleBarStyle:   mygo.TitleBarHidden,
+            BackgroundColor: "#101010",
+            Content:         ui.View(s.view),
+        })
+    })
+    if err := mygo.App.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+
+// package main
+
+import (
+    "math"
+    "strconv"
+    "strings"
+
+    "github.com/egoist/mygo/ui"
+)
+
+// svgPath is the path data of an SVG <path>, parsed once into commands
+// that it appends to a ui.Path at any position and scale.
+type svgPath struct {
+    cmds []svgCmd
+}
+
+type svgCmd struct {
+    op  byte // 'M', 'L', 'C' or 'Z', in absolute coordinates
+    pts [3][2]float64
+}
+
+// parseSVGPath parses path data of moves, lines, curves and elliptical
+// arcs, absolute and relative, as icon sets write them; arcs become cubic
+// curves.
+func parseSVGPath(d string) svgPath {
+    var p svgPath
+    toks := tokenize(d)
+    var cx, cy, sx, sy float64 // current point, subpath start
+    var lastCtrl [2]float64    // the last curve's second control point, for S
+    var lastOp byte
+    i := 0
+    num := func() float64 {
+        v, _ := strconv.ParseFloat(toks[i], 64)
+        i++
+        return v
+    }
+    flag := func() bool {
+        // Flags can be written without separators: "a3 3 0 1 0 5 5"
+        // tokenizes them as numbers.
+        return num() != 0
+    }
+    var op byte
+    for i < len(toks) {
+        if c := toks[i][0]; c >= 'A' && c <= 'z' && c != 'e' && c != 'E' {
+            op = c
+            i++
+        } else if op == 'M' {
+            op = 'L' // implicit lines after a move
+        } else if op == 'm' {
+            op = 'l'
+        }
+        rel := op >= 'a'
+        base := func() (float64, float64) {
+            if rel {
+                return cx, cy
+            }
+            return 0, 0
+        }
+        switch op {
+        case 'M', 'm':
+            bx, by := base()
+            cx, cy = bx+num(), by+num()
+            sx, sy = cx, cy
+            p.cmds = append(p.cmds, svgCmd{op: 'M', pts: [3][2]float64{{cx, cy}}})
+        case 'L', 'l':
+            bx, by := base()
+            cx, cy = bx+num(), by+num()
+            p.cmds = append(p.cmds, svgCmd{op: 'L', pts: [3][2]float64{{cx, cy}}})
+        case 'H', 'h':
+            bx, _ := base()
+            cx = bx + num()
+            p.cmds = append(p.cmds, svgCmd{op: 'L', pts: [3][2]float64{{cx, cy}}})
+        case 'V', 'v':
+            _, by := base()
+            cy = by + num()
+            p.cmds = append(p.cmds, svgCmd{op: 'L', pts: [3][2]float64{{cx, cy}}})
+        case 'C', 'c':
+            bx, by := base()
+            c1 := [2]float64{bx + num(), by + num()}
+            c2 := [2]float64{bx + num(), by + num()}
+            cx, cy = bx+num(), by+num()
+            p.cmds = append(p.cmds, svgCmd{op: 'C', pts: [3][2]float64{c1, c2, {cx, cy}}})
+            lastCtrl = c2
+        case 'S', 's':
+            bx, by := base()
+            c1 := [2]float64{cx, cy}
+            if lastOp == 'C' || lastOp == 'c' || lastOp == 'S' || lastOp == 's' {
+                c1 = [2]float64{2*cx - lastCtrl[0], 2*cy - lastCtrl[1]}
+            }
+            c2 := [2]float64{bx + num(), by + num()}
+            cx, cy = bx+num(), by+num()
+            p.cmds = append(p.cmds, svgCmd{op: 'C', pts: [3][2]float64{c1, c2, {cx, cy}}})
+            lastCtrl = c2
+        case 'A', 'a':
+            rx, ry, rot := num(), num(), num()
+            large, sweep := flag(), flag()
+            bx, by := base()
+            x, y := bx+num(), by+num()
+            p.arc(cx, cy, rx, ry, rot, large, sweep, x, y)
+            cx, cy = x, y
+        case 'Z', 'z':
+            cx, cy = sx, sy
+            p.cmds = append(p.cmds, svgCmd{op: 'Z'})
+        default:
+            return p
+        }
+        lastOp = op
+    }
+    return p
+}
+
+// tokenize splits path data into commands and numbers, which may run
+// together as "1-2.5.5".
+func tokenize(d string) []string {
+    var out []string
+    var b strings.Builder
+    flush := func() {
+        if b.Len() > 0 {
+            out = append(out, b.String())
+            b.Reset()
+        }
+    }
+    dot := false
+    for i := 0; i < len(d); i++ {
+        c := d[i]
+        switch {
+        case c == 'e' || c == 'E':
+            b.WriteByte(c)
+        case c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z':
+            flush()
+            out = append(out, string(c))
+            dot = false
+        case c == '-' || c == '+':
+            if b.Len() > 0 && !strings.HasSuffix(b.String(), "e") {
+                flush()
+                dot = false
+            }
+            b.WriteByte(c)
+        case c == '.':
+            if dot {
+                flush()
+            }
+            dot = true
+            b.WriteByte(c)
+        case c >= '0' && c <= '9':
+            b.WriteByte(c)
+        default: // separators
+            flush()
+            dot = false
+        }
+    }
+    flush()
+    return out
+}
+
+// arc appends an elliptical arc from (x0, y0) to (x, y) as SVG's
+// implementation notes convert it, in cubic curves of at most 90°.
+func (p *svgPath) arc(x0, y0, rx, ry, rot float64, large, sweep bool, x, y float64) {
+    if rx == 0 || ry == 0 {
+        p.cmds = append(p.cmds, svgCmd{op: 'L', pts: [3][2]float64{{x, y}}})
+        return
+    }
+    rx, ry = math.Abs(rx), math.Abs(ry)
+    phi := rot * math.Pi / 180
+    cos, sin := math.Cos(phi), math.Sin(phi)
+    dx, dy := (x0-x)/2, (y0-y)/2
+    x1 := cos*dx + sin*dy
+    y1 := -sin*dx + cos*dy
+    if l := x1*x1/(rx*rx) + y1*y1/(ry*ry); l > 1 {
+        rx, ry = rx*math.Sqrt(l), ry*math.Sqrt(l)
+    }
+    num := rx*rx*ry*ry - rx*rx*y1*y1 - ry*ry*x1*x1
+    den := rx*rx*y1*y1 + ry*ry*x1*x1
+    k := math.Sqrt(math.Max(num/den, 0))
+    if large == sweep {
+        k = -k
+    }
+    cxp, cyp := k*rx*y1/ry, -k*ry*x1/rx
+    ccx := cos*cxp - sin*cyp + (x0+x)/2
+    ccy := sin*cxp + cos*cyp + (y0+y)/2
+    angle := func(ux, uy, vx, vy float64) float64 {
+        a := math.Atan2(ux*vy-uy*vx, ux*vx+uy*vy)
+        return a
+    }
+    t1 := angle(1, 0, (x1-cxp)/rx, (y1-cyp)/ry)
+    dt := angle((x1-cxp)/rx, (y1-cyp)/ry, (-x1-cxp)/rx, (-y1-cyp)/ry)
+    if !sweep && dt > 0 {
+        dt -= 2 * math.Pi
+    } else if sweep && dt < 0 {
+        dt += 2 * math.Pi
+    }
+    n := int(math.Ceil(math.Abs(dt) / (math.Pi / 2)))
+    step := dt / float64(n)
+    h := 4.0 / 3 * math.Tan(step/4)
+    point := func(t float64) (float64, float64) {
+        ex, ey := rx*math.Cos(t), ry*math.Sin(t)
+        return cos*ex - sin*ey + ccx, sin*ex + cos*ey + ccy
+    }
+    deriv := func(t float64) (float64, float64) {
+        ex, ey := -rx*math.Sin(t), ry*math.Cos(t)
+        return cos*ex - sin*ey, sin*ex + cos*ey
+    }
+    t := t1
+    for range n {
+        ax, ay := point(t)
+        bx, by := point(t + step)
+        dax, day := deriv(t)
+        dbx, dby := deriv(t + step)
+        p.cmds = append(p.cmds, svgCmd{op: 'C', pts: [3][2]float64{
+            {ax + h*dax, ay + h*day}, {bx - h*dbx, by - h*dby}, {bx, by}}})
+        t += step
+    }
+    // The last point exactly, as the next command starts from it.
+    p.cmds[len(p.cmds)-1].pts[2] = [2]float64{x, y}
+}
+
+// appendTo adds the path to dst, scaled by s and moved to (ox, oy).
+func (p svgPath) appendTo(dst *ui.Path, ox, oy, s float32) {
+    f := func(v [2]float64) (float32, float32) {
+        return ox + float32(v[0])*s, oy + float32(v[1])*s
+    }
+    for _, c := range p.cmds {
+        switch c.op {
+        case 'M':
+            dst.MoveTo(f(c.pts[0]))
+        case 'L':
+            dst.LineTo(f(c.pts[0]))
+        case 'C':
+            x1, y1 := f(c.pts[0])
+            x2, y2 := f(c.pts[1])
+            x, y := f(c.pts[2])
+            dst.CubeTo(x1, y1, x2, y2, x, y)
+        case 'Z':
+            dst.Close()
+        }
+    }
+}
