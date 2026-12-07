@@ -142,9 +142,9 @@ func (f *field) input(ev ui.InputEvent) bool {
 func (f *field) view(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Fill().Padding(24).Gap(12).Children(func() {
-		ui.Text(c, "Application-owned text input").FontSize(22).Bold()
-		ui.Text(c, "Click, type, compose with your input method, select with Shift, and use the Edit menu.").TextColor(t.TextMuted)
-		ui.Box(c).Height(60).Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Label("Custom text field").Role(ui.RoleTextField).Value(f.text).HandleTextInput(f).AutoFocus().HandleInput(func(ev ui.InputEvent) bool { return f.input(ev) }).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Text(c, "应用自管的文本输入").FontSize(22).Bold()
+		ui.Text(c, "点击、输入、用输入法组字、按住 Shift 选择，也可以走「编辑」菜单。").TextColor(t.TextMuted)
+		ui.Box(c).Height(60).Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Label("自定义文本框").Role(ui.RoleTextField).Value(f.text).HandleTextInput(f).AutoFocus().HandleInput(func(ev ui.InputEvent) bool { return f.input(ev) }).Draw(func(p *ui.Painter, r ui.Rect) {
 			for _, b := range f.layout.SelectionRects(f.selection.Range) {
 				b.X += r.X + 12
 				b.Y += r.Y + 12
@@ -156,6 +156,6 @@ func (f *field) view(c *ui.Context) {
 			b.Y += r.Y + 12
 			p.Fill(b, t.Accent, 0)
 		})
-		ui.Text(c, "Storage, navigation, clipboard policy and rendering belong to this example; the primitive supplies native text services.").TextColor(t.TextMuted)
+		ui.Text(c, "存储、导航、剪贴板策略与绘制都由这个示例负责；底层只提供系统的文本服务。").TextColor(t.TextMuted)
 	})
 }

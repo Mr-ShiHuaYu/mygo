@@ -40,17 +40,17 @@ func (a *app) view(c *ui.Context) {
 		box.Background(t.Surface).Radius(10).Border(1, t.Border)
 	}
 	box.Padding(16).Gap(12).Children(func() {
-		ui.Text(c, "Focus").FontSize(17).Bold()
+		ui.Text(c, "专注").FontSize(17).Bold()
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Focus mode").Grow(1)
-			ui.Switch(c.Key("focus"), &a.focus).Label("Focus mode")
+			ui.Text(c, "专注模式").Grow(1)
+			ui.Switch(c.Key("focus"), &a.focus).Label("专注模式")
 		})
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Sound").Grow(1)
-			ui.Switch(c.Key("sound"), &a.sound).Label("Sound")
+			ui.Text(c, "声音").Grow(1)
+			ui.Switch(c.Key("sound"), &a.sound).Label("声音")
 		})
-		ui.Textf(c, "Sessions of %d minutes", int(a.minutes)).FontSize(12).TextColor(t.TextMuted)
-		ui.Slider(c.Key("minutes"), &a.minutes, 5, 60).Label("Session length")
+		ui.Textf(c, "每段 %d 分钟", int(a.minutes)).FontSize(12).TextColor(t.TextMuted)
+		ui.Slider(c.Key("minutes"), &a.minutes, 5, 60).Label("每段时长")
 		ui.Spacer(c)
 		ui.Row(c).Children(func() {
 			ui.Spacer(c)

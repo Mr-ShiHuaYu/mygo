@@ -35,13 +35,13 @@ func (m *model) view(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Fill().Children(func() {
 		ui.Column(c).Padding(16, 16, 8).Gap(4).Children(func() {
-			ui.Text(c, "Permissions").FontSize(20).Bold()
-			ui.Text(c, "Request asks with the system's prompt. Guide opens the system's settings, with the app to drag where they take it.").
+			ui.Text(c, "权限").FontSize(20).Bold()
+			ui.Text(c, "「申请」会让系统直接弹出提示；「引导」会打开系统设置，其中一栏放着应用，可拖进列表。").
 				TextColor(t.TextMuted)
 		})
 		if len(m.rows) == 0 {
 			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Text(c, "This system keeps none of these permissions for apps.").TextColor(t.TextMuted)
+				ui.Text(c, "此系统不为应用保存这些权限。").TextColor(t.TextMuted)
 			})
 			return
 		}
@@ -71,11 +71,11 @@ func (m *model) rowView(c *ui.Context, r *row) {
 			ui.Text(c, status).FontSize(12).TextColor(color)
 		})
 		done := r.status == permissionflow.Granted
-		if ui.Button(c.Key(r.p+"-request"), "Request").Label("Request " + r.p.Title()).Disabled(done || r.busy).Clicked() {
+		if ui.Button(c.Key(r.p+"-request"), "申请").Label("申请： " + r.p.Title()).Disabled(done || r.busy).Clicked() {
 			r.busy = true
 			m.request(r.p)
 		}
-		if ui.PrimaryButton(c.Key(r.p+"-guide"), "Guide").Label("Guide to " + r.p.Title()).Disabled(done || r.busy).Clicked() {
+		if ui.PrimaryButton(c.Key(r.p+"-guide"), "引导").Label("引导： " + r.p.Title()).Disabled(done || r.busy).Clicked() {
 			r.busy = true
 			m.guide(r.p)
 		}

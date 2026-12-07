@@ -64,7 +64,7 @@ func newMayoi(withSound bool) *mayoi {
 }
 
 func (g *mayoi) view(c *ui.Context) {
-	game.View(c, g).Fill().Background(ui.Hex("#272c3f")).Label("Mayoi")
+	game.View(c, g).Fill().Background(ui.Hex("#272c3f")).Label("Mayoi 角色")
 }
 
 func (g *mayoi) start() {

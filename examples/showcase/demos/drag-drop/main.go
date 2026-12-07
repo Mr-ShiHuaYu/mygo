@@ -36,7 +36,7 @@ func (p *pane) view(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
 		ui.Text(c, p.name).FontSize(24).Bold()
-		ui.Text(c, "Drag a card to the other window, a text editor, or Finder/Explorer. Drop files, text, and URLs here.").Wrap().TextColor(t.TextMuted)
+		ui.Text(c, "把卡片拖到另一个窗口、文本编辑器，或「资源管理器」。文件和文本、网址都可以放到这里。").Wrap().TextColor(t.TextMuted)
 		for _, n := range p.notes {
 			n := n
 			card := ui.Box(c.Key(n.ID)).Padding(14).Radius(8).Border(1, t.Border).Background(t.Surface)
@@ -54,15 +54,15 @@ func (p *pane) view(c *ui.Context) {
 			}
 		}
 		url, _ := transfer.URLData("https://mygo.egoist.dev")
-		ui.Box(c).Padding(12).Border(1, t.Border).Radius(8).DragData(url, transfer.DragOptions{Done: p.completed}).Children(func() { ui.Text(c, "Drag the MyGo website URL") })
+		ui.Box(c).Padding(12).Border(1, t.Border).Radius(8).DragData(url, transfer.DragOptions{Done: p.completed}).Children(func() { ui.Text(c, "拖动 MyGo 网址") })
 		files, _ := transfer.FileData(p.file)
-		ui.Box(c).Padding(12).Border(1, t.Border).Radius(8).DragData(files, transfer.DragOptions{Done: p.completed}).Children(func() { ui.Text(c, "Drag a sample .txt file") })
+		ui.Box(c).Padding(12).Border(1, t.Border).Radius(8).DragData(files, transfer.DragOptions{Done: p.completed}).Children(func() { ui.Text(c, "拖动一个示例 .txt 文件") })
 		zone := ui.Box(c).Grow(1).MinHeight(100).Padding(16).Radius(8).Border(2, t.Border)
 		opts := transfer.DropOptions{Formats: []transfer.Format{noteFormat, transfer.Text, transfer.FileList, transfer.URIList}, Operations: transfer.Copy | transfer.Move}
 		if _, over := ui.DataDragOver(zone, opts); over {
 			zone.Border(2, t.Accent).Background(t.Surface)
 		}
-		zone.Children(func() { ui.Text(c, "Drop here").Bold() })
+		zone.Children(func() { ui.Text(c, "放在这里").Bold() })
 		if drop, ok := ui.DropData(zone, opts); ok {
 			p.receive(drop)
 		}

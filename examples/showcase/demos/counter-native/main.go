@@ -24,16 +24,16 @@ func (s *counter) view(c *ui.Context) {
 	ui.Column(c).Fill().Center().Gap(16).Children(func() {
 		ui.Textf(c, "%d", s.n).FontSize(56).Bold()
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c.Key("decrement"), "−").Label("Decrement").Width(44).Clicked() {
+			if ui.Button(c.Key("decrement"), "−").Label("减一").Width(44).Clicked() {
 				s.n--
 			}
-			if ui.Button(c.Key("reset"), "Reset").Disabled(s.n == 0).Clicked() {
+			if ui.Button(c.Key("reset"), "归零").Disabled(s.n == 0).Clicked() {
 				s.n = 0
 			}
-			if ui.PrimaryButton(c.Key("increment"), "+").Label("Increment").Width(44).Clicked() {
+			if ui.PrimaryButton(c.Key("increment"), "+").Label("加一").Width(44).Clicked() {
 				s.n++
 			}
 		})
-		ui.Text(c, "↑ and ↓ count too").FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, "↑ 和 ↓ 也能计数").FontSize(12).TextColor(t.TextMuted)
 	})
 }

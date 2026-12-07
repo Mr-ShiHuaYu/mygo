@@ -114,7 +114,7 @@ func (s *waveform) view(c *ui.Context) {
 	x := chart.NewLinear(-float64(s.samples)/1000, 0)
 	y := chart.NewLinear(0, 1)
 	chart.Plot(c, chart.Axes{Left: y.Ticks(5), Bottom: x.Ticks(5)}, func(area ui.Element) {
-		area.Label("Three live waveforms").Description(fmt.Sprintf("%d samples at 1000 samples per second per series", s.samples)).Draw(func(p *ui.Painter, r ui.Rect) {
+		area.Label("三段实时波形").Description(fmt.Sprintf("每条曲线 %d 个采样，每秒一千个", s.samples)).Draw(func(p *ui.Painter, r ui.Rect) {
 			for _, tick := range y.Ticks(5) {
 				p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, t.Border)
 			}

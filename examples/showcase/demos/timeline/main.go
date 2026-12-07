@@ -67,7 +67,7 @@ func (s *app) view(c *ui.Context) {
 			Radius(16).Background(t.Surface).
 			Translate(slide, bounce).Scale(grow, grow).
 			Children(func() {
-				ui.Text(c, "A timeline").FontSize(20).Bold().TextColor(t.Text).
+				ui.Text(c, "一条时间轴").FontSize(20).Bold().TextColor(t.Text).
 					Opacity(fade).Translate(0, (1-fade)*12)
 				for i, name := range names {
 					ui.Row(c).Gap(8).Opacity(rows[i]).Translate(0, (1-rows[i])*14).Children(func() {

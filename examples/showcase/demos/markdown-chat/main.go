@@ -49,24 +49,24 @@ func (app *chat) view(c *ui.Context) {
 	app.md.Reveal = &markdown.Reveal{Unit: revealUnits[app.reveal]}
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 20).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Text(c, "Stream by").TextColor(t.TextMuted)
-			ui.Segmented(c, &app.reveal, revealNames...).Label("Stream by")
+			ui.Text(c, "按什么流式输出").TextColor(t.TextMuted)
+			ui.Segmented(c, &app.reveal, revealNames...).Label("流式单位")
 		})
 		ui.List(c, &app.list, len(app.messages), func(i int) {
 			app.message(c, app.messages[i])
 		}).Grow(1).Padding(16, 20).Gap(16).Justify(ui.End).Children(func() {
 			if len(app.messages) == 0 {
-				ui.Text(c, "Ask anything: the replies are canned, streamed as a model streams them.").TextColor(t.TextMuted).Margin(ui.Auto)
+				ui.Text(c, "随便问：回答是预设的，按模型的方式一点点吐出来。").TextColor(t.TextMuted).Margin(ui.Auto)
 			}
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			in := ui.TextInput(c, &app.input).Placeholder("Message").Grow(1).AutoFocus()
+			in := ui.TextInput(c, &app.input).Placeholder("消息").Grow(1).AutoFocus()
 			streaming := len(app.messages) > 0 && !app.messages[len(app.messages)-1].done
 			if streaming {
-				if ui.Button(c, "Stop").Clicked() {
+				if ui.Button(c, "停止").Clicked() {
 					app.messages[len(app.messages)-1].done = true
 				}
-			} else if (ui.PrimaryButton(c, "Send").Disabled(strings.TrimSpace(app.input) == "").Clicked() || in.Submitted()) && strings.TrimSpace(app.input) != "" {
+			} else if (ui.PrimaryButton(c, "发送").Disabled(strings.TrimSpace(app.input) == "").Clicked() || in.Submitted()) && strings.TrimSpace(app.input) != "" {
 				app.send()
 			}
 		})

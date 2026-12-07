@@ -34,7 +34,7 @@ const (
 )
 
 // suggestions are what the empty conversation offers to ask.
-var suggestions = []string{"Summarize my week", "Draft a reply to the team", "Plan three days in Kyoto"}
+var suggestions = []string{"总结我这周做了什么", "起草一封给团队的回复", "规划京都三日游"}
 
 // message is one of the conversation's: the user's, or the assistant's,
 // of which shown words show so far.
@@ -112,9 +112,9 @@ func (a *app) view(c *ui.Context) {
 func (a *app) welcome(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Padding(40, 24, 0, 24).Children(func() {
-		ui.Box(c).Size(150, 150).Draw(a.drawOrb).Label("Assistant")
-		ui.Text(c, "How can I help?").FontSize(28).FontWeight(600).TextColor(t.Text).Margin(4, 0, 0, 0)
-		ui.Text(c, "Ask anything, or start with one of these.").FontSize(14).TextColor(t.TextMuted)
+		ui.Box(c).Size(150, 150).Draw(a.drawOrb).Label("助手")
+		ui.Text(c, "有什么可以帮你？").FontSize(28).FontWeight(600).TextColor(t.Text).Margin(4, 0, 0, 0)
+		ui.Text(c, "随便问，也可以从下面挑一个开始。").FontSize(14).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Margin(18, 0, 0, 0).Children(func() {
 			for _, s := range suggestions {
 				chip := ui.Box(c.Key(s)).Padding(9, 14).Radius(999).Border(1, t.Border).Label(s).Cursor(ui.CursorPointer)
@@ -174,7 +174,7 @@ func (a *app) message(c *ui.Context, m *message) {
 			avatar.Draw(func(p *ui.Painter, r ui.Rect) { a.drawStillOrb(p, r, m.id) })
 		}
 		if m.shown == 0 && last && a.busy {
-			ui.Box(c).Size(120, replySize*replyLeading).Label("Thinking").Draw(func(p *ui.Painter, r ui.Rect) { a.drawThinking(p, r, t) })
+			ui.Box(c).Size(120, replySize*replyLeading).Label("正在思考").Draw(func(p *ui.Painter, r ui.Rect) { a.drawThinking(p, r, t) })
 			return
 		}
 		ui.Text(c, strings.Join(m.words[:m.shown], "")).Selectable().FontSize(replySize).LineHeight(replyLeading).TextColor(t.Text).Grow(1).MinWidth(0)
@@ -189,8 +189,8 @@ func (a *app) composer(c *ui.Context) {
 		box := ui.Row(c).Grow(1).MaxWidth(maxWidth + 2*ringPadding).Padding(ringPadding).Draw(a.drawRing)
 		box.Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Padding(6, 6, 6, 16).Radius(fieldRadius).Background(t.Surface).Children(func() {
-				in := ui.TextInput(c, &a.input).Placeholder("Ask anything").Grow(1).AutoFocus().
-					Background(ui.Color{}).Border(0, ui.Color{}).Padding(8, 0).Label("Message")
+				in := ui.TextInput(c, &a.input).Placeholder("问点什么").Grow(1).AutoFocus().
+					Background(ui.Color{}).Border(0, ui.Color{}).Padding(8, 0).Label("消息")
 				ready := strings.TrimSpace(a.input) != ""
 				label := "Send"
 				if a.busy {

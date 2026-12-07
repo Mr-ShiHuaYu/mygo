@@ -87,7 +87,7 @@ func (a *app) text_(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, "GPU").Bold().TextColor(ui.RGB(255, 255, 255)).Absolute().Left(62).Top(68)
 		})
 	}
-	ui.TextArea(c.Key("text"), &a.text).Placeholder("Type in any language…").Height(120).AutoFocus()
+	ui.TextArea(c.Key("text"), &a.text).Placeholder("用任何语言输入……").Height(120).AutoFocus()
 	if a.err != nil {
 		ui.Text(c, a.err.Error()).TextColor(t.TextMuted)
 		return
@@ -95,11 +95,11 @@ func (a *app) text_(c *ui.Context, t *ui.Theme) {
 	lang, err := a.analyzer.DetectLanguage(a.text)
 	switch {
 	case errors.Is(err, language.ErrUndetermined):
-		ui.Text(c, "Language: undetermined").TextColor(t.TextMuted)
+		ui.Text(c, "语言：无法判断").TextColor(t.TextMuted)
 	case err != nil:
 		ui.Text(c, err.Error())
 	default:
-		ui.Textf(c, "Language: %s", lang).Bold()
+		ui.Textf(c, "语言：%s", lang).Bold()
 	}
 	n := 0
 	for tok, err := range a.analyzer.Tokens(context.Background(), a.text, language.Sentence) {

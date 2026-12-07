@@ -156,9 +156,9 @@ func (a *app) openEditor(button ui.Rect) {
 func (a *app) editorView(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	panel(c).Padding(12).Gap(8).Children(func() {
-		ui.Text(c, "Note").Bold()
+		ui.Text(c, "便签").Bold()
 		// The input has the focus and takes Enter itself.
-		if ui.TextInput(c.Key("note"), &a.note).Placeholder("Write something").AutoFocus().Submitted() {
+		if ui.TextInput(c.Key("note"), &a.note).Placeholder("写点什么").AutoFocus().Submitted() {
 			a.editor.Close()
 		}
 	})
@@ -191,8 +191,8 @@ func (a *app) aboutView(c *ui.Context) {
 		box = panel(c) // no popover here
 	}
 	box.Padding(12).Gap(4).Children(func() {
-		ui.Text(c, "Flyout").Bold()
-		ui.Text(c, "Windows owned by their parent, placed next to an anchor.").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, "浮层面板").Bold()
+		ui.Text(c, "归属父窗口的子窗口，贴着锚点摆放。").FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 }
 

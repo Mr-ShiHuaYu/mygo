@@ -148,7 +148,7 @@ func (a *app) sidebar(c *ui.Context, vibrant bool) {
 				}
 			})
 		}
-	}).Grow(1).Label("Materials")
+	}).Grow(1).Label("材质")
 	if vibrant {
 		list.Background(ui.Transparent)
 	}
@@ -177,7 +177,7 @@ func (a *app) pane(c *ui.Context, vibrant bool, titleLeft float32) {
 				ui.Text(c, m.about).FontSize(15)
 				ui.Text(c, "win.SetVibrancy(mygo."+m.constant+")").Font("monospace").FontSize(12).
 					Padding(12, 14).Radius(8).Background(t.Surface).Selectable()
-				ui.Text(c, "A material shows wherever the view draws no background: the sidebar has none, this pane has one.")
+				ui.Text(c, "材质会显现在视图没有绘制背景的地方：侧栏没有背景，这一栏有。")
 				ui.Checkbox(c, &a.seeThrough, "Show the material behind this pane too").Disabled(!vibrant)
 				note := "Windows 11 shows the closest of its backdrops: Acrylic for transient UI, Mica otherwise. Linux has no materials."
 				if !vibrant {

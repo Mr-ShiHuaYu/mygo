@@ -29,10 +29,10 @@ func (g *gallery) view(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Wrap().Gap(12).Padding(16).AlignItems(ui.Center).Children(func() {
-			ui.Segmented(c, &g.size, "16", "24", "32", "48").Label("Size")
-			ui.Segmented(c, &g.color, "Text", "Accent", "Muted").Label("Color")
-			ui.Segmented(c, &g.easing, "Linear", "Ease in out", "Stacked").Label("Easing")
-			ui.Segmented(c, &g.cap, "Round", "Flat").Label("Cap")
+			ui.Segmented(c, &g.size, "16", "24", "32", "48").Label("尺寸")
+			ui.Segmented(c, &g.color, "正文", "强调", "次要").Label("颜色")
+			ui.Segmented(c, &g.easing, "匀速", "缓入缓出", "堆叠").Label("缓动")
+			ui.Segmented(c, &g.cap, "圆头", "平头").Label("端点")
 			ui.Checkbox(c, &g.paused, "Paused")
 		})
 		ui.Scroll(c).Grow(1).Children(func() {

@@ -77,22 +77,22 @@ func (a *app) view(c *ui.Context) {
 					}
 					ui.SidebarItem(c, f.name, nil, label)
 				}
-			}).Grow(1).Label("Files")
+			}).Grow(1).Label("文件")
 		})
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
 			ui.Row(c).Gap(12).Padding(8, 12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				ui.Segmented(c, &a.page, "Editor", "Changes")
+				ui.Segmented(c, &a.page, "编辑", "改动")
 				if a.page == 1 {
-					ui.Segmented(c, &a.layout, "Split", "Unified")
-					ui.Select(c, &a.inline, []string{"Words", "Characters", "Off"})
+					ui.Segmented(c, &a.layout, "分栏", "合并")
+					ui.Select(c, &a.inline, []string{"按单词", "按字符", "关闭"})
 				}
 				ui.Box(c).Grow(1)
 				if a.page == 0 && isMarkdown(f) {
-					ui.Text(c, "Preview").TextColor(t.TextMuted)
-					ui.Switch(c, &a.preview).Label("Live preview")
+					ui.Text(c, "预览").TextColor(t.TextMuted)
+					ui.Switch(c, &a.preview).Label("实时预览")
 				}
-				ui.Text(c, "Wrap").TextColor(t.TextMuted)
-				ui.Switch(c, &a.wrap).Label("Soft wrap")
+				ui.Text(c, "换行").TextColor(t.TextMuted)
+				ui.Switch(c, &a.wrap).Label("自动换行")
 			})
 			if a.page == 0 {
 				a.editorPage(c, f)
@@ -158,17 +158,17 @@ func (a *app) diffPage(c *ui.Context, f *file) {
 	d := f.diff
 	d.Layout = editor.DiffLayout(a.layout)
 	switch a.inline {
-	case "Characters":
+	case "按字符":
 		d.Inline = editor.DiffInlineChar
-	case "Off":
+	case "关闭":
 		d.Inline = editor.DiffInlineNone
 	default:
 		d.Inline = editor.DiffInlineWordAlt
 	}
 	if len(d.Hunks()) == 0 && !d.Comparing() {
 		ui.Column(c).Grow(1).Center().Children(func() {
-			ui.Text(c, "No changes").FontSize(18).Bold()
-			ui.Text(c, "Edit "+f.name+" to see its changes here.").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "没有改动").FontSize(18).Bold()
+			ui.Text(c, "编辑 "+f.name+" 后，改动会显示在这里。").TextColor(c.Theme().TextMuted)
 		})
 		return
 	}

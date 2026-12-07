@@ -226,13 +226,13 @@ func (s *app) view(c *ui.Context) {
 	ui.Column(c).Fill().Padding(24).Gap(20).Children(func() {
 		ui.Row(c).AlignItems(ui.End).Gap(12).Children(func() {
 			ui.Column(c).Gap(4).Grow(1).Children(func() {
-				ui.Text(c, "Confetti").FontSize(28).Bold()
-				ui.Text(c, "canvas-confetti's demos in native UI, every piece moved by poses that only paint.").TextColor(t.TextMuted)
+				ui.Text(c, "彩带").FontSize(28).Bold()
+				ui.Text(c, "把 canvas-confetti 的效果搬进原生界面，每一片都由只管绘制的姿态驱动。").TextColor(t.TextMuted)
 			})
 			ui.Textf(c, "%d in the air", s.inAir()).FontSize(12).TextColor(t.TextMuted)
 		})
 		if still {
-			ui.Text(c, "Confetti rests while the desktop asks for less motion.").TextColor(t.Warning)
+			ui.Text(c, "系统要求减少动效时，彩带会停下来。").TextColor(t.Warning)
 		}
 		ui.Row(c).Grow(1).Gap(16).AlignItems(ui.Stretch).Children(func() {
 			ui.Column(c).Grow(1).Gap(16).Children(func() {
@@ -240,8 +240,8 @@ func (s *app) view(c *ui.Context) {
 				stage := ui.Column(c).Key("stage").Grow(1).Center().Gap(6).Radius(12).
 					Border(1, t.Border).BorderStyle(ui.BorderDashed).Cursor(ui.CursorPointer)
 				stage.Children(func() {
-					ui.Text(c, "Click anywhere here").Bold()
-					ui.Text(c, "to throw your burst from the pointer").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, "在这里任意处点击").Bold()
+					ui.Text(c, "从指针位置炸开").FontSize(12).TextColor(t.TextMuted)
 				})
 				// Where the stage was pressed, noted as the press comes and
 				// left to go on to Clicked: PointerPosition would build the
@@ -327,7 +327,7 @@ func (s *app) presets(c *ui.Context, now time.Time, still bool) {
 func (s *app) controls(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Width(280).Gap(10).Padding(16).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Text(c, "Your burst").Bold()
+		ui.Text(c, "自定义彩带").Bold()
 		slider := func(label string, v *float64, lo, hi float64, format string) {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, label).FontSize(12).Width(62)
@@ -335,16 +335,16 @@ func (s *app) controls(c *ui.Context) {
 				ui.Textf(c, format, *v).FontSize(12).Width(40).TextAlign(ui.End).TextColor(t.TextMuted)
 			})
 		}
-		slider("Count", &s.count, 1, 400, "%.0f")
-		slider("Angle", &s.angle, 0, 360, "%.0f°")
-		slider("Spread", &s.spread, 0, 360, "%.0f°")
-		slider("Velocity", &s.velocity, 0, 90, "%.0f")
-		slider("Decay", &s.decay, 0.8, 0.99, "%.2f")
-		slider("Gravity", &s.gravity, -1, 3, "%.1f")
-		slider("Drift", &s.drift, -2, 2, "%.1f")
-		slider("Size", &s.scalar, 0.4, 3, "%.1f×")
+		slider("数量", &s.count, 1, 400, "%.0f")
+		slider("角度", &s.angle, 0, 360, "%.0f°")
+		slider("扩散", &s.spread, 0, 360, "%.0f°")
+		slider("速度", &s.velocity, 0, 90, "%.0f")
+		slider("衰减", &s.decay, 0.8, 0.99, "%.2f")
+		slider("重力", &s.gravity, -1, 3, "%.1f")
+		slider("漂移", &s.drift, -2, 2, "%.1f")
+		slider("大小", &s.scalar, 0.4, 3, "%.1f×")
 		ui.Spacer(c)
-		if ui.Button(c, "Reset").Clicked() {
+		if ui.Button(c, "重置").Clicked() {
 			s.resetOptions()
 		}
 	})

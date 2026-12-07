@@ -51,7 +51,7 @@ func (d *demo) receive(data transfer.Data) {
 		} else {
 			d.note.Body = string(b)
 		}
-		d.status = "Received " + string(f)
+		d.status = "已收到 " + string(f)
 	} else if files, err := data.Files(); err == nil {
 		d.status = "Files: " + strings.Join(files, ", ")
 	}
@@ -60,12 +60,12 @@ func (d *demo) receive(data transfer.Data) {
 func (d *demo) view(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-		ui.Text(c, "Clipboard and drag data").FontSize(24).Bold()
-		ui.Text(c, "Copy or drag the same note as text, HTML, or lazy JSON. Paste in another app to use its preferred representation.").Wrap().TextColor(t.TextMuted)
-		ui.TextInput(c, &d.note.Title).Placeholder("Title")
+		ui.Text(c, "剪贴板与拖拽数据").FontSize(24).Bold()
+		ui.Text(c, "同一张便签可以按文本、HTML 或惰性 JSON 复制或拖出。粘贴到别的应用时，它会取自己需要的那一种。").Wrap().TextColor(t.TextMuted)
+		ui.TextInput(c, &d.note.Title).Placeholder("标题")
 		ui.TextArea(c, &d.note.Body).Height(90)
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "Copy note").Clicked() {
+			if ui.Button(c, "复制便签").Clicked() {
 				err := mygo.Clipboard.Write(d.data(), mygo.ClipboardOptions{OnRelease: func() { d.releases++; d.refresh() }})
 				if err != nil {
 					d.status = err.Error()
@@ -73,17 +73,17 @@ func (d *demo) view(c *ui.Context) {
 					d.status = "Copied; JSON is produced only if requested"
 				}
 			}
-			if ui.Button(c, "Paste").Clicked() {
+			if ui.Button(c, "粘贴").Clicked() {
 				preferred, _ := transfer.PreferredFormat(mygo.Clipboard.Formats(), noteFormat, transfer.Text, transfer.FileList, transfer.URIList)
 				if preferred == "" {
-					d.status = "No supported clipboard format"
+					d.status = "剪贴板里没有受支持的格式"
 				} else if data, err := mygo.Clipboard.Read(preferred); err != nil {
 					d.status = err.Error()
 				} else {
 					d.receive(data)
 				}
 			}
-			if ui.Button(c, "Flush").Clicked() {
+			if ui.Button(c, "清空").Clicked() {
 				if err := mygo.Clipboard.Flush(); err != nil {
 					d.status = err.Error()
 				} else {
@@ -91,23 +91,23 @@ func (d *demo) view(c *ui.Context) {
 				}
 			}
 		})
-		ui.Box(c).Padding(16).Border(1, t.Border).Radius(8).DragDataFrom(d.data).Children(func() { ui.Text(c, "Drag this note").Bold() })
+		ui.Box(c).Padding(16).Border(1, t.Border).Radius(8).DragDataFrom(d.data).Children(func() { ui.Text(c, "拖动这张便签").Bold() })
 		zone := ui.Box(c).Padding(16).Border(1, t.Border).Radius(8)
 		opts := transfer.DropOptions{Formats: []transfer.Format{noteFormat, transfer.Text, transfer.FileList, transfer.URIList}}
 		if _, over := ui.DataDragOver(zone, opts); over {
 			zone.Border(2, t.Accent)
 		}
-		zone.Children(func() { ui.Text(c, "Drop notes, text, or files here") })
+		zone.Children(func() { ui.Text(c, "把便签、文本或文件放到这里") })
 		if drop, ok := ui.DropData(zone, opts); ok {
 			d.receive(drop.Data)
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			ui.TextInput(c, &d.path).Grow(1).Placeholder("Absolute file path")
-			if ui.Button(c, "Copy file").Clicked() {
+			ui.TextInput(c, &d.path).Grow(1).Placeholder("文件的绝对路径")
+			if ui.Button(c, "复制文件").Clicked() {
 				if err := mygo.Clipboard.WriteFiles(d.path); err != nil {
 					d.status = err.Error()
 				} else {
-					d.status = "Copied native file list"
+					d.status = "已复制系统文件列表"
 				}
 			}
 		})

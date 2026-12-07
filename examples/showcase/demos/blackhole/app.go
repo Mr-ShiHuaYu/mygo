@@ -99,10 +99,10 @@ func (a *app) view(c *ui.Context) {
 	root.Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Gargantua").FontSize(22).FontWeight(600).TextColor(white)
-			ui.Text(c, "A black hole, its light traced through gravity by shaders written in Go").FontSize(12).TextColor(muted)
+			ui.Text(c, "黑洞：光线穿过引力弯曲，由 Go 编写的着色器逐像素追迹").FontSize(12).TextColor(muted)
 		})
 		ui.Spacer(c).Grow(1)
-		ui.Text(c, "Drag to orbit · Scroll to zoom").FontSize(12).TextColor(muted).Opacity(a.hint)
+		ui.Text(c, "拖动旋转 · 滚轮缩放").FontSize(12).TextColor(muted).Opacity(a.hint)
 	})
 }
 

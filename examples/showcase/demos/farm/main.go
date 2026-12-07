@@ -70,7 +70,7 @@ func (g *farm) setMusic(on bool) {
 }
 
 func (g *farm) view(c *ui.Context) {
-	game.View(c, g).Fill().Background(ui.Hex("#4b9a2a")).Label("Farm")
+	game.View(c, g).Fill().Background(ui.Hex("#4b9a2a")).Label("农场")
 }
 
 // Update steps the world: the keys and the gamepad walk and act, then
