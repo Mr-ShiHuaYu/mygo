@@ -447,18 +447,16 @@ const (
 	texSetAutoGenFilterType = 14
 	texGetAutoGenFilterType = 15
 	texGenerateMipSubLevels = 16
-	// IDirect3DTexture9's own. The header lists four, but this driver
-	// answers at five: GetLevelDesc(17), LockRect(18), AddDirtyRect(19),
-	// two more the interface of the era has, and UnlockRect at 21, which
-	// the header puts at 19. Found by calling each with a level and seeing
-	// which one does not fault: 19 and 20 take arguments a null one lacks.
-	texGetLevelDesc = 17
-	texLockRect     = 19
-	texUnlockRect   = 20
-	texAddDirtyRect = 18
-
+	// IDirect3DTexture9's own.
+	//
 	// Checked by dumping what each method writes into a clean buffer: 17
 	// answers a D3DSURFACE_DESC (format 21, 64x64), 18 answers a pointer,
 	// and 19 answers {256, pointer}, which is the pitch and the memory a
-	// 64x64 A8R8G8B8 level locks into.
+	// 64x64 A8R8G8B8 level locks into. So the header's order holds here
+	// but for AddDirtyRect, which comes before LockRect.
+	texGetLevelDesc    = 17
+	texAddDirtyRect    = 18
+	texLockRect        = 19
+	texUnlockRect      = 20
+	texGetSurfaceLevel = 21
 )

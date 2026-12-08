@@ -158,8 +158,12 @@ type Renderer struct {
 	shaders shaders
 	// atlases and images hold the texture of each atlas and image drawn
 	// from.
-	atlases map[*scene.Atlas]*texture
-	images  map[*scene.Image]*texture
+	atlases  map[*scene.Atlas]*texture
+	images   map[*scene.Image]*texture
+	canvases map[*scene.Image]*texture
+	// frame counts the frames drawn, which sweepCanvases tells a transient
+	// canvas still shown from one no longer shown.
+	frame uint64
 	// maskAtlas and colorAtlas are the textures the glyphs of the frame
 	// just drawn sampled.
 	maskAtlas, colorAtlas uintptr

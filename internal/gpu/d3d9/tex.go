@@ -14,13 +14,21 @@ import (
 // uploaded again when its version does.
 type texture struct {
 	tex     uintptr
+	surface uintptr // the level's surface, for one drawn into
 	w, h    int
 	bpp     int
 	version uint64
+	// frame is the last frame a canvas of this texture was drawn or shown
+	// in, for a transient one to be freed once frames stop showing it.
+	frame uint64
 }
 
 // release frees the texture.
 func (t *texture) release() {
+	if t.surface != 0 {
+		com(t.surface, d3dRelease)
+		t.surface = 0
+	}
 	if t.tex != 0 {
 		com(t.tex, d3dRelease)
 		t.tex = 0
@@ -139,6 +147,9 @@ func (r *Renderer) imageView(img *scene.Image) uintptr {
 	if img == nil || img.W <= 0 || img.H <= 0 {
 		return 0
 	}
+	if img.Scene != nil {
+		return r.canvasView(img)
+	}
 	t, ok := r.images[img]
 	if !ok || t.w != img.W || t.h != img.H {
 		if ok {
@@ -206,4 +217,140 @@ func (r *Renderer) forgetTextures() {
 	r.atlases = nil
 	r.images = nil
 	r.maskAtlas, r.colorAtlas = 0, 0
+}
+
+// canvasView returns the texture a canvas was drawn into: the frame draws
+// the canvases it shows before it builds its own, so this only looks it up.
+func (r *Renderer) canvasView(img *scene.Image) uintptr {
+	if t := r.canvases[img]; t != nil {
+		return t.tex
+	}
+	return 0
+}
+
+// drawCanvases draws the canvases a scene shows into their textures, unless
+// they hold their versions already.
+func (r *Renderer) drawCanvases(s *scene.Scene) (err error) {
+	s.EachCanvas(func(c *scene.Image) {
+		if err == nil {
+			err = r.drawCanvas(c)
+		}
+	})
+	return err
+}
+
+// drawCanvas draws one canvas into its texture.
+func (r *Renderer) drawCanvas(c *scene.Image) error {
+	t := r.canvases[c]
+	if t == nil {
+		if r.canvases == nil {
+			r.canvases = map[*scene.Image]*texture{}
+		}
+		t = &texture{}
+		r.canvases[c] = t
+	}
+	if t.tex != 0 && t.w == c.W && t.h == c.H && t.version == c.Version() {
+		return nil
+	}
+	if t.tex == 0 || t.w != c.W || t.h != c.H {
+		t.release()
+		made, err := r.makeRenderTarget(c.W, c.H)
+		if err != nil {
+			return err
+		}
+		*t = *made
+		t.version = 0
+	}
+	cs := c.Scene
+	cs.Width, cs.Height = c.W, c.H
+	// The canvas may bring atlases of its own, which the glyphs in it draw
+	// from, and which this frame's own glyphs do not share.
+	mask, color := r.maskAtlas, r.colorAtlas
+	if cs.MaskAtlas != nil && cs.MaskAtlas != nil {
+		if a, err := r.syncAtlas(cs.MaskAtlas); err == nil && a != nil {
+			r.maskAtlas = a.tex
+		}
+	}
+	if cs.ColorAtlas != nil {
+		if a, err := r.syncAtlas(cs.ColorAtlas); err == nil && a != nil {
+			r.colorAtlas = a.tex
+		}
+	}
+	err := r.drawTo(t, cs)
+	r.maskAtlas, r.colorAtlas = mask, color
+	if err != nil {
+		return err
+	}
+	t.version = c.Version()
+	return nil
+}
+
+
+// makeRenderTarget makes a texture a scene can be drawn into, with the
+// surface that stands for it in a SetRenderTarget.
+func (r *Renderer) makeRenderTarget(w, h int) (*texture, error) {
+	if w <= 0 || h <= 0 {
+		return nil, nil
+	}
+	t := &texture{w: w, h: h, bpp: 4}
+	hr := com(r.dev, devCreateTexture, uintptr(w), uintptr(h), 1,
+		d3dUsageRenderTarget, d3dFmtA8R8G8B8, d3dPoolDefault,
+		uintptr(unsafe.Pointer(&t.tex)), 0)
+	if failed(hr) || t.tex == 0 {
+		return nil, fmt.Errorf("d3d9: cannot make a %dx%d render target: 0x%08x", w, h, uint32(hr))
+	}
+	hr = com(t.tex, texGetSurfaceLevel, 0, uintptr(unsafe.Pointer(&t.surface)))
+	if failed(hr) || t.surface == 0 {
+		com(t.tex, d3dRelease)
+		return nil, fmt.Errorf("d3d9: no surface for a %dx%d render target: 0x%08x", w, h, uint32(hr))
+	}
+	return t, nil
+}
+
+// drawTo draws a scene into a texture, and puts the device's render target
+// back afterwards.
+func (r *Renderer) drawTo(t *texture, s *scene.Scene) error {
+	var was uintptr
+	if hr := com(r.dev, devGetRenderTarget, 0, uintptr(unsafe.Pointer(&was))); failed(hr) {
+		return hresultError("GetRenderTarget", hr)
+	}
+	if hr := com(r.dev, devSetRenderTarget, 0, t.surface); failed(hr) {
+		return hresultError("SetRenderTarget", hr)
+	}
+	// The viewport follows the target, not the window.
+	com(r.dev, devSetViewport, uintptr(unsafe.Pointer(&viewport{
+		Width: uint32(t.w), Height: uint32(t.h), MaxZ: 1,
+	})))
+	err := r.draw(s)
+	com(r.dev, devSetRenderTarget, 0, was)
+	if was != 0 {
+		com(was, d3dRelease)
+	}
+	r.setViewport()
+	return err
+}
+
+// sweepCanvases frees the textures of transient canvases the frame does not
+// draw: an effect layer is drawn anew every frame that shows it, and its
+// pixels are of no use once frames stop showing it.
+func (r *Renderer) sweepCanvases(s *scene.Scene) {
+	seen := map[*texture]bool{}
+	s.EachCanvas(func(c *scene.Image) {
+		if t := r.canvases[c]; t != nil {
+			seen[t] = true
+			t.frame = r.frame
+		}
+	})
+	for img, t := range r.canvases {
+		if seen[t] {
+			continue
+		}
+		if !img.Transient {
+			continue
+		}
+		if t.frame+2 < r.frame {
+			t.release()
+			delete(r.canvases, img)
+		}
+	}
 }

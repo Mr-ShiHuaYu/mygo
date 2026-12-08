@@ -198,6 +198,13 @@ func (r *Renderer) Render(s *scene.Scene) error {
 	}
 	// The atlases the glyphs come from, uploaded before the frame draws
 	// them, and the textures of the images it shows.
+	// The canvases the frame shows are drawn first, into textures of their
+	// own, since the frame samples them as it builds.
+	r.frame++
+	if err := r.drawCanvases(s); err != nil {
+		return err
+	}
+	r.sweepCanvases(s)
 	mask, err := r.syncAtlas(s.MaskAtlas)
 	if err != nil {
 		return err
@@ -207,16 +214,23 @@ func (r *Renderer) Render(s *scene.Scene) error {
 		return err
 	}
 	r.maskAtlas, r.colorAtlas = textureOf(mask), textureOf(color)
+	if err := r.draw(s); err != nil {
+		return err
+	}
+	return r.Present()
+}
+
+// draw builds and draws a scene into the render target the device has, with
+// no present: a canvas is a scene drawn into a texture of its own, from
+// inside the frame that shows it.
+func (r *Renderer) draw(s *scene.Scene) error {
 	b := &gpu.Builder{}
 	// Batches separated by class, so that a batch of glyphs is bound to the
 	// atlas its coverage comes from and one of fills to none.
 	b.Classes = true
 	b.Build(s, r.imageView)
 	if len(b.Instances) == 0 {
-		if err := r.Clear(s.Clear.Premul(1)); err != nil {
-			return err
-		}
-		return r.Present()
+		return r.Clear(s.Clear.Premul(1))
 	}
 	r.pending.reset(len(b.Instances))
 	for i := range b.Instances {
@@ -231,10 +245,7 @@ func (r *Renderer) Render(s *scene.Scene) error {
 	if err := r.Clear(s.Clear.Premul(1)); err != nil {
 		return err
 	}
-	if err := r.drawScene(b); err != nil {
-		return err
-	}
-	return r.Present()
+	return r.drawScene(b)
 }
 
 // keepAlive keeps b where it is until the call that read it returns.

@@ -824,17 +824,31 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			return w.frameCalcSize(wp, lp), true
 		}
 	case wmEraseBkgnd:
-		brush := w.bgBrush
-		if w.surface != nil && w.surface.bgBrush != 0 {
-			// Native UI's own background, around its surface (which the
-			// window clips out) while the surface does not fill the window
-			// yet: see fillUncovered.
-			brush = w.surface.bgBrush
-		}
-		if brush != 0 && w.vibrancy == "" {
+		// Only the part the surface does not cover is painted: the surface
+		// is a child window that draws its own frames, and filling the
+		// whole client area here paints over it, which a GPU renderer's
+		// frames then never show through.
+		if w.vibrancy == "" {
+			brush := w.bgBrush
+			if w.surface != nil && w.surface.bgBrush != 0 {
+				brush = w.surface.bgBrush
+			}
 			var r rect
 			procGetClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
-			procFillRect.Call(wp, uintptr(unsafe.Pointer(&r)), brush)
+			if brush != 0 {
+				if w.surface != nil {
+					// The surface is a child window at the client area's
+					// origin: what it covers is not painted here, or its
+					// frames would be covered.
+					var sr rect
+					procGetClientRect.Call(w.surface.hwnd, uintptr(unsafe.Pointer(&sr)))
+					if sr.Right >= r.Right && sr.Bottom >= r.Bottom {
+						return 1, true
+					}
+					procExcludeClipRect.Call(wp, 0, 0, uintptr(sr.Right), uintptr(sr.Bottom))
+				}
+				procFillRect.Call(wp, uintptr(unsafe.Pointer(&r)), brush)
+			}
 		}
 		return 1, true
 	case wmStyleChanging:
