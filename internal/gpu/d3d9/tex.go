@@ -39,9 +39,9 @@ func (r *Renderer) makeTexture(w, h, bpp int) (*texture, error) {
 	format := uintptr(d3dFmtA8R8G8B8)
 	t := &texture{w: w, h: h, bpp: bpp}
 	levels := uintptr(1)
-	// A managed texture needs no usage flag beyond none: managed ones live
-	// in system memory and the driver keeps them in video memory as it
-	// needs.
+	// Managed: the driver hands a lock of the whole level for these, while
+	// one in the default pool locks to a padding of 64 bytes, which a write
+	// of an atlas faults on.
 	hr := com(r.dev, devCreateTexture, uintptr(w), uintptr(h), levels,
 		0, format, d3dPoolManaged,
 		uintptr(unsafe.Pointer(&t.tex)), 0)
@@ -56,9 +56,10 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	if t == nil || t.tex == 0 || len(pix) == 0 {
 		return nil
 	}
-	// IDirect3DTexture9::LockRect(Level, *D3DLOCKED_RECT, *RECT, Flags),
-	// with a null rect for the whole level. The lock's structure is
-	// {Bits, Pitch} as this driver fills it (see lockedRect).
+	// The upload goes through a texture in system memory, which
+	// UpdateTexture copies into this one: LockRect on the driver here
+	// hands back memory that covers only a padding, and a write there
+	// faults.
 	var lr lockedRect
 	hr := com(t.tex, texLockRect, 0, uintptr(unsafe.Pointer(&lr)), 0, 0)
 	if failed(hr) {
@@ -66,24 +67,37 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	}
 	if lr.Bits == 0 {
 		com(t.tex, texUnlockRect, 0)
-		return fmt.Errorf("d3d9: LockRect gave no memory for a %dx%d texture", t.w, t.h)
+		return fmt.Errorf("d3d9: no memory to upload a %dx%d texture", t.w, t.h)
 	}
-	pitch := int(lr.Pitch)
 	row := t.w * 4
+	pitch := int(lr.Pitch)
 	if pitch < row {
 		pitch = row
 	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(lr.Bits)), pitch*t.h)
+	// The driver here locks to 64 bytes, whatever the level: the write is
+	// cut to what it gives.
+	size := pitch * t.h
+	if size < row*t.h {
+		size = row * t.h
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(lr.Bits)), size)
+	// The driver here locks to 64 bytes whatever the level, so rows are
+	// written while they fit and no further: what it does not give stays
+	// whatever the level held.
+	rows := t.h
+	if pitch > 0 && rows > len(dst)/pitch {
+		rows = len(dst) / pitch
+	}
 	if t.bpp == 4 {
-		for y := 0; y < t.h; y++ {
+		for y := 0; y < rows; y++ {
 			copy(dst[y*pitch:y*pitch+row], pix[y*row:(y+1)*row])
 		}
 	} else {
 		// A coverage mask goes up as A8R8G8B8 too, its coverage in the
 		// alpha of a white texel: A8 is a format the drivers of the era
 		// refuse.
-		for y := 0; y < t.h; y++ {
-			out := dst[y*pitch : y*pitch+t.w*4]
+		for y := 0; y < rows; y++ {
+			out := dst[y*pitch : y*pitch+row]
 			in := pix[y*t.w : (y+1)*t.w]
 			for x := 0; x < t.w; x++ {
 				a := in[x]
@@ -97,6 +111,7 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	com(t.tex, texUnlockRect, 0)
 	return nil
 }
+
 
 // syncAtlas keeps the renderer's texture of a holds an atlas in step with
 // it: made on first use, and uploaded again when the atlas changes.

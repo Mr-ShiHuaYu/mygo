@@ -79,17 +79,19 @@ float rectCoverage(float2 p, float4 rect, float4 radii) {
 // ps paints the shape: a fill in its color, a glyph from the atlas, both
 // premultiplied, as the blend state expects.
 float4 ps(VSOut i) : COLOR {
-	float a = rectCoverage(i.pt, i.rect, i.radii);
-	if (a <= 0)
-		discard;
 	float4 c = i.color;
 	c.rgb *= c.a;
 	if (i.kind > KIND_GLYPH - 0.5 && i.kind < KIND_COLOR + 0.5) {
-		// A glyph of a coverage mask: its alpha is the coverage the text
-		// was rasterized with, sampled where the fragment is in the atlas.
+		// A glyph: its area is the glyph's bitmap, whose alpha is the
+		// coverage the text was rasterized with. Its radii are the gamma
+		// ratios the coverage is corrected by, not corners, so the shape is
+		// the rectangle itself.
 		float2 t = (i.pt - i.rect.xy) / i.rect.zw;
 		float2 uv = lerp(i.uv.xy, i.uv.zw, t);
-		return c * tex2D(gAtlas, uv).a * a;
+		return c * tex2D(gAtlas, uv).a;
 	}
+	float a = rectCoverage(i.pt, i.rect, i.radii);
+	if (a <= 0)
+		discard;
 	return c * a;
 }

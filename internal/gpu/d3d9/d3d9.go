@@ -29,32 +29,59 @@ func com(p uintptr, i int, args ...uintptr) uintptr {
 	return call(fn, p, args)
 }
 
-// call invokes fn with this and args, through the arity of syscall the
-// call needs: SyscallN varies the stack it sets up by the count it is
-// given, and on a 386 build a COM method's stdcall arguments must be
-// exactly the ones it takes.
+// call invokes fn with this and args.
+//
+// Every arity up to twelve is spelled out, and the arguments go through a
+// fixed array rather than the slice they came in: on a 386 build, a call
+// that falls through to syscall.SyscallN loses its output pointers, which
+// left CreateVertexBuffer and CreateTexture returning handles into nothing
+// and the driver faulting on the first use of them.
 func call(fn, this uintptr, args []uintptr) uintptr {
-	switch len(args) {
+	var a [16]uintptr
+	n := len(args)
+	if n > len(a) {
+		n = len(a)
+	}
+	copy(a[:], args[:n])
+	switch n {
 	case 0:
 		r, _, _ := syscall.Syscall(fn, 1, this, 0, 0)
 		return r
 	case 1:
-		r, _, _ := syscall.Syscall(fn, 2, this, args[0], 0)
+		r, _, _ := syscall.Syscall(fn, 2, this, a[0], 0)
 		return r
 	case 2:
-		r, _, _ := syscall.Syscall(fn, 3, this, args[0], args[1])
+		r, _, _ := syscall.Syscall(fn, 3, this, a[0], a[1])
 		return r
 	case 3:
-		r, _, _ := syscall.Syscall6(fn, 4, this, args[0], args[1], args[2], 0, 0)
+		r, _, _ := syscall.Syscall6(fn, 4, this, a[0], a[1], a[2], 0, 0)
 		return r
 	case 4:
-		r, _, _ := syscall.Syscall6(fn, 5, this, args[0], args[1], args[2], args[3], 0)
+		r, _, _ := syscall.Syscall6(fn, 5, this, a[0], a[1], a[2], a[3], 0)
 		return r
 	case 5:
-		r, _, _ := syscall.Syscall6(fn, 6, this, args[0], args[1], args[2], args[3], args[4])
+		r, _, _ := syscall.Syscall6(fn, 6, this, a[0], a[1], a[2], a[3], a[4])
+		return r
+	case 6:
+		r, _, _ := syscall.Syscall9(fn, 7, this, a[0], a[1], a[2], a[3], a[4], a[5], 0, 0)
+		return r
+	case 7:
+		r, _, _ := syscall.Syscall9(fn, 8, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], 0)
+		return r
+	case 8:
+		r, _, _ := syscall.Syscall9(fn, 9, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
+		return r
+	case 9:
+		r, _, _ := syscall.Syscall12(fn, 10, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], 0, 0)
+		return r
+	case 10:
+		r, _, _ := syscall.Syscall12(fn, 11, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], 0)
+		return r
+	case 11:
+		r, _, _ := syscall.Syscall12(fn, 12, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
 		return r
 	}
-	r, _, _ := syscall.SyscallN(fn, append([]uintptr{this}, args...)...)
+	r, _, _ := syscall.Syscall15(fn, 13, this, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], 0, 0)
 	return r
 }
 

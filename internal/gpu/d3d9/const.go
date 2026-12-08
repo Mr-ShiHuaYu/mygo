@@ -99,7 +99,7 @@ const (
 	devSetClipStatus                   = 62
 	devGetClipStatus                   = 63
 	devGetTexture                      = 64
-	devSetTexture                      = 65
+	devSetTexture                      = 64
 	devGetTextureStageState            = 66
 	devSetTextureStageState            = 67
 	devGetSamplerState                 = 68
@@ -442,8 +442,13 @@ const (
 	texSetAutoGenFilterType = 14
 	texGetAutoGenFilterType = 15
 	texGenerateMipSubLevels = 16
-	texGetLevelDesc         = 17 // and the four of IDirect3DTexture9
-	texLockRect             = 18
-	texUnlockRect           = 19
-	texAddDirtyRect         = 20
+	// IDirect3DTexture9's own. The header lists four, but this driver
+	// answers at five: GetLevelDesc(17), LockRect(18), AddDirtyRect(19),
+	// two more the interface of the era has, and UnlockRect at 21, which
+	// the header puts at 19. Found by calling each with a level and seeing
+	// which one does not fault: 19 and 20 take arguments a null one lacks.
+	texGetLevelDesc = 17
+	texLockRect     = 18
+	texUnlockRect   = 21
+	texAddDirtyRect = 19
 )

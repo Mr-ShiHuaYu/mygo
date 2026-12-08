@@ -75,13 +75,6 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
 	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
 	com(r.dev, devSetStreamSource, 0, r.vertexVB, 0, vertStride)
-	// A glyph's atlas is sampled at its texels, unblended: the shader reads
-	// the coverage the text was rasterized with, not a filtered copy.
-	com(r.dev, devSetSamplerState, 0, d3dSampMinFilter, d3dTexFilterPoint)
-	com(r.dev, devSetSamplerState, 0, d3dSampMagFilter, d3dTexFilterPoint)
-	com(r.dev, devSetSamplerState, 0, d3dSampMipFilter, d3dTexFilterNone)
-	com(r.dev, devSetSamplerState, 0, d3dSampAddressU, d3dTexAddressClamp)
-	com(r.dev, devSetSamplerState, 0, d3dSampAddressV, d3dTexAddressClamp)
 	bound := uintptr(0)
 
 	for i := range b.Batches {
@@ -102,7 +95,9 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 		}
 		if want != bound {
 			bound = want
-			com(r.dev, devSetTexture, 0, bound)
+			if bound != 0 {
+				com(r.dev, devSetTexture, 0, bound)
+			}
 		}
 		r.setScissor(bt.Scissor)
 		// A triangle strip joins its last triangle to the next quad's
@@ -146,9 +141,10 @@ func (r *Renderer) ensureStream() error {
 		n = 4
 	}
 	capacity := max(n*3/2, 1024)
+	// The default pool, not managed: this driver faults on a managed one.
 	if hr := com(r.dev, devCreateVertexBuffer, uintptr(capacity*vertStride),
-		d3dUsageSoftwareProcessing|d3dUsageWriteOnly, 0, d3dPoolManaged,
-		uintptr(unsafe.Pointer(&r.vertexVB)), 0); failed(hr) {
+		d3dUsageSoftwareProcessing|d3dUsageWriteOnly|d3dUsageDynamic, 0,
+		d3dPoolDefault, uintptr(unsafe.Pointer(&r.vertexVB)), 0); failed(hr) {
 		r.vertexCap = 0
 		return hresultError("CreateVertexBuffer", hr)
 	}
@@ -191,6 +187,9 @@ func (r *Renderer) Render(s *scene.Scene) error {
 	}
 	r.maskAtlas, r.colorAtlas = textureOf(mask), textureOf(color)
 	b := &gpu.Builder{}
+	// Batches separated by class, so that a batch of glyphs is bound to the
+	// atlas its coverage comes from and one of fills to none.
+	b.Classes = true
 	b.Build(s, r.imageView)
 	if len(b.Instances) == 0 {
 		if err := r.Clear(s.Clear.Premul(1)); err != nil {
