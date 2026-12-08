@@ -102,7 +102,19 @@ var (
 	procCreateWindowExW = user32.NewProc("CreateWindowExW")
 	procDestroyWindow   = user32.NewProc("DestroyWindow")
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+	procGetParent        = user32.NewProc("GetParent")
+	procShowWindow       = user32.NewProc("ShowWindow")
+	procIsWindowVisible  = user32.NewProc("IsWindowVisible")
 )
+
+// swShow is SW_SHOW.
+const swShow = 5
+
+// visOf reports whether a window is visible.
+func visOf(h uintptr) bool {
+	v, _, _ := procIsWindowVisible.Call(h)
+	return v != 0
+}
 
 var d3d9dll = syscall.NewLazyDLL("d3d9.dll")
 
@@ -148,6 +160,8 @@ type Renderer struct {
 	hwnd uintptr
 	d3d  uintptr // IDirect3D9
 	dev  uintptr // IDirect3DDevice9
+	// shown says that Present has shown the window, once.
+	shown bool
 	w, h int
 	// vertexVB holds the frame's vertices, and vertexCap how many it
 	// holds; pending is the frame being laid out.
@@ -261,6 +275,18 @@ func (r *Renderer) Clear(c [4]float32) error {
 func (r *Renderer) Present() error {
 	if r.dev == 0 {
 		return errorNoDevice
+	}
+	if !r.shown {
+		// Direct3D 9 drops the presents of a window that is not visible, and
+		// the window this draws into is shown after its first frame: it is
+		// shown here, once, so that frame reaches the screen.
+		r.shown = true
+		if p, _, _ := procGetParent.Call(r.hwnd); p != 0 && !visOf(p) {
+			procShowWindow.Call(p, swShow)
+		}
+		if !visOf(r.hwnd) {
+			procShowWindow.Call(r.hwnd, swShow)
+		}
 	}
 	hr := com(r.dev, devPresent, 0, 0, 0, 0)
 	if hr == d3dErrDeviceLost {
