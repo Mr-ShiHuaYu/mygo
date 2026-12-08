@@ -75,13 +75,6 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
 	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
 	com(r.dev, devSetStreamSource, 0, r.vertexVB, 0, vertStride)
-	// The atlas is sampled at its texels: a glyph's coverage is the byte it
-	// was rasterized as, and filtering would blur it twice.
-	com(r.dev, devSetSamplerState, 0, d3dSampMinFilter, d3dTexFilterPoint)
-	com(r.dev, devSetSamplerState, 0, d3dSampMagFilter, d3dTexFilterPoint)
-	com(r.dev, devSetSamplerState, 0, d3dSampMipFilter, d3dTexFilterNone)
-	com(r.dev, devSetSamplerState, 0, d3dSampAddressU, d3dTexAddressClamp)
-	com(r.dev, devSetSamplerState, 0, d3dSampAddressV, d3dTexAddressClamp)
 	bound := uintptr(0)
 
 	for i := range b.Batches {
@@ -90,13 +83,23 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 			continue
 		}
 		// A batch of glyphs samples the atlas its glyphs came from; one of
-		// images, the image's own texture.
+		// images, the image's own texture. The builder joins a batch of
+		// few pixels into its neighbour whatever their class, so a batch
+		// says which from what its first instance is.
 		want := bt.Image
 		if want == 0 {
-			if bt.Class == gpu.ClassGlyph || bt.Class == gpu.ClassSubpixel {
-				want = r.colorAtlas
-				if bt.Class == gpu.ClassGlyph {
+			// The builder joins a batch of few pixels into its neighbour
+			// whatever their class, so a batch holds fills and glyphs
+			// both: the atlas is bound if any instance in it samples one.
+			for k := 0; k < bt.Count; k++ {
+				switch b.Instances[bt.Start+k].Params[0] {
+				case 2:
 					want = r.maskAtlas
+				case 3:
+					want = r.colorAtlas
+				}
+				if want != 0 {
+					break
 				}
 			}
 		}
@@ -114,6 +117,17 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 		// the stream's vertex shader is set, and a batch would draw its
 		// first quad over and over.
 		for k := 0; k < bt.Count; k++ {
+			in := &b.Instances[bt.Start+k]
+			if want == 0 && (in.Params[0] == 2 || in.Params[0] == 3) {
+				want = r.maskAtlas
+				if in.Params[0] == 3 {
+					want = r.colorAtlas
+				}
+			}
+			if want != 0 && want != bound {
+				bound = want
+				com(r.dev, devSetTexture, 0, bound)
+			}
 			off := uintptr((bt.Start + k) * 4 * vertStride)
 			com(r.dev, devSetStreamSource, 0, r.vertexVB, off, vertStride)
 			if hr := com(r.dev, devDrawPrimitive, d3dPTTriangleStrip, 0, 2); failed(hr) {

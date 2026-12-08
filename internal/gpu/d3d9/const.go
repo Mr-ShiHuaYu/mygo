@@ -99,7 +99,10 @@ const (
 	devSetClipStatus                   = 62
 	devGetClipStatus                   = 63
 	devGetTexture                      = 64
-	devSetTexture                      = 64
+	// SetTexture is 65, one past GetTexture: calling 64 with a texture for
+	// its output pointer is a GetTexture, which writes into the object it
+	// is handed and spoils it.
+	devSetTexture                      = 65
 	devGetTextureStageState            = 66
 	devSetTextureStageState            = 67
 	devGetSamplerState                 = 68

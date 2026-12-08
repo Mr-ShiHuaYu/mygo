@@ -28,24 +28,19 @@ func (t *texture) release() {
 }
 
 // makeTexture makes a texture w×h, bpp bytes a pixel, in the format a
-// shader samples: A8 for a coverage mask, A8R8G8B8 for colors, which are
-// premultiplied.
+// shader samples: A8R8G8B8, whether the pixels are colors or coverage.
+//
+// It is managed, the one pool this driver both locks for a write and
+// samples: one in the default pool locks to a padding of 64 bytes, and one
+// in system memory cannot be sampled at all.
 func (r *Renderer) makeTexture(w, h, bpp int) (*texture, error) {
 	if w <= 0 || h <= 0 {
 		return nil, nil
 	}
-	// A coverage mask goes up as A8R8G8B8 too, its coverage in the alpha
-	// of a white texel: A8 is a format drivers of the era refuse.
 	format := uintptr(d3dFmtA8R8G8B8)
 	t := &texture{w: w, h: h, bpp: bpp}
-	levels := uintptr(1)
-	// Managed: the driver keeps it in system memory and copies it to video
-	// memory itself, so it is both locked to write and sampled like one in
-	// video memory. A texture in system memory cannot be sampled at all,
-	// and one in the default pool cannot be sampled here either.
-	hr := com(r.dev, devCreateTexture, uintptr(w), uintptr(h), levels,
-		0, format, d3dPoolManaged,
-		uintptr(unsafe.Pointer(&t.tex)), 0)
+	hr := com(r.dev, devCreateTexture, uintptr(w), uintptr(h), 1,
+		0, format, d3dPoolManaged, uintptr(unsafe.Pointer(&t.tex)), 0)
 	if failed(hr) || t.tex == 0 {
 		return nil, fmt.Errorf("d3d9: cannot make a %dx%d texture: 0x%08x", w, h, uint32(hr))
 	}
@@ -197,4 +192,18 @@ type lockRect struct{ Left, Top, Right, Bottom int32 }
 type lockedRect struct {
 	Pitch int32
 	Bits  uintptr
+}
+
+// forgetTextures drops the renderer's textures: the device has been reset,
+// which frees what the default pool held, so what they pointed at is gone.
+func (r *Renderer) forgetTextures() {
+	for _, t := range r.atlases {
+		t.release()
+	}
+	for _, t := range r.images {
+		t.release()
+	}
+	r.atlases = nil
+	r.images = nil
+	r.maskAtlas, r.colorAtlas = 0, 0
 }

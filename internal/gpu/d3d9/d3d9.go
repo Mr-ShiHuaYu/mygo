@@ -293,11 +293,13 @@ func (r *Renderer) resize(w, h int) {
 		DeviceWindow:     r.hwnd,
 		Windowed:         1,
 	}
-	// A reset drops everything the device made from the default pool; the
-	// ones this renderer keeps are managed, and survive it.
 	if hr := com(r.dev, devReset, uintptr(unsafe.Pointer(&pp)), 0); failed(hr) {
 		return
 	}
+	// A reset drops what the device made, textures included, and a managed
+	// one comes back empty rather than as it was: every texture is made
+	// again on the next frame.
+	r.forgetTextures()
 	r.setViewport()
 }
 
