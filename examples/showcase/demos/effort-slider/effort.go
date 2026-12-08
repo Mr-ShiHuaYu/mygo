@@ -182,7 +182,10 @@ func (s *slider) release(t time.Time) {
 // The page's parts: the stage, as large as the demo's frame, centered in
 // the window, the card on it, and the slider over the card's track.
 var (
-	page     = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Background(pageColor))
+	// The page paints the demo's own frame, not the room it is given: the
+	// dark background belongs to the demo, and the showcase around it keeps
+	// its own.
+	page     = s.Of(s.Width(windowW), s.Height(windowH), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(pageColor))
 	stage    = s.Of(s.Width(windowW), s.Height(windowH), s.NoShrink(true))
 	titleBar = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill))
 	// The slider takes the keys, as assistive technology sees it, and the
@@ -195,7 +198,9 @@ var (
 func (st *slider) view() {
 	c := ui.Current()
 	st.c = c
-	c.Root().Style(s.Background(pageColor))
+	// The page paints its own dark background, inside the room it is
+	// given. Painting the window's root instead darkens the whole window,
+	// the showcase's own chrome and sidebar included.
 	ui.Box().Style(page).Children(func() {
 		st.card = ui.Box().Style(stage).Draw(func(p *ui.Painter, r ui.Rect) {
 			// On whole DIPs so that the card's edges are crisp.
