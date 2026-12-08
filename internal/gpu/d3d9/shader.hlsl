@@ -45,8 +45,8 @@ VSOut vs(float3 pos : POSITION,
 	o.radii = float4(d01, d23);
 	o.color = float4(c01, c23);
 	o.uv = float4(u01, u23);
-	// The kind rides in the position's z, which every vertex of a shape
-	// carries the same.
+	// The kind rides in the position's z. It is not a depth: the clip
+	// space's z below is a constant.
 	o.kind = pos.z;
 	return o;
 }

@@ -39,9 +39,10 @@ func (r *Renderer) makeTexture(w, h, bpp int) (*texture, error) {
 	format := uintptr(d3dFmtA8R8G8B8)
 	t := &texture{w: w, h: h, bpp: bpp}
 	levels := uintptr(1)
-	// Managed: the driver hands a lock of the whole level for these, while
-	// one in the default pool locks to a padding of 64 bytes, which a write
-	// of an atlas faults on.
+	// Managed: the driver keeps it in system memory and copies it to video
+	// memory itself, so it is both locked to write and sampled like one in
+	// video memory. A texture in system memory cannot be sampled at all,
+	// and one in the default pool cannot be sampled here either.
 	hr := com(r.dev, devCreateTexture, uintptr(w), uintptr(h), levels,
 		0, format, d3dPoolManaged,
 		uintptr(unsafe.Pointer(&t.tex)), 0)
@@ -56,10 +57,6 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	if t == nil || t.tex == 0 || len(pix) == 0 {
 		return nil
 	}
-	// The upload goes through a texture in system memory, which
-	// UpdateTexture copies into this one: LockRect on the driver here
-	// hands back memory that covers only a padding, and a write there
-	// faults.
 	var lr lockedRect
 	hr := com(t.tex, texLockRect, 0, uintptr(unsafe.Pointer(&lr)), 0, 0)
 	if failed(hr) {
@@ -74,29 +71,16 @@ func (r *Renderer) uploadTexture(t *texture, pix []byte) error {
 	if pitch < row {
 		pitch = row
 	}
-	// The driver here locks to 64 bytes, whatever the level: the write is
-	// cut to what it gives.
-	size := pitch * t.h
-	if size < row*t.h {
-		size = row * t.h
-	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(lr.Bits)), size)
-	// The driver here locks to 64 bytes whatever the level, so rows are
-	// written while they fit and no further: what it does not give stays
-	// whatever the level held.
-	rows := t.h
-	if pitch > 0 && rows > len(dst)/pitch {
-		rows = len(dst) / pitch
-	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(lr.Bits)), pitch*t.h)
 	if t.bpp == 4 {
-		for y := 0; y < rows; y++ {
+		for y := 0; y < t.h; y++ {
 			copy(dst[y*pitch:y*pitch+row], pix[y*row:(y+1)*row])
 		}
 	} else {
 		// A coverage mask goes up as A8R8G8B8 too, its coverage in the
 		// alpha of a white texel: A8 is a format the drivers of the era
 		// refuse.
-		for y := 0; y < rows; y++ {
+		for y := 0; y < t.h; y++ {
 			out := dst[y*pitch : y*pitch+row]
 			in := pix[y*t.w : (y+1)*t.w]
 			for x := 0; x < t.w; x++ {
@@ -207,13 +191,10 @@ func textureOf(t *texture) uintptr {
 // lockRect is a RECT: the area of a texture LockRect takes, or UnlockRect.
 type lockRect struct{ Left, Top, Right, Bottom int32 }
 
-// lockedRect is D3DLOCKED_RECT as this driver fills it: the memory a level
-// locks into, then the pitch of its rows.
-//
-// The header writes it the other way round, pitch first. What this driver
-// wrote at a pitch's offset was 0x1c95c0, a pointer, and nothing after it:
-// the order here is the one it uses.
+// lockedRect is D3DLOCKED_RECT: the pitch of a level's rows, then the
+// memory they are in. A dump of what the lock writes here shows {256,
+// pointer} for a 64x64 A8R8G8B8 level, which is this order.
 type lockedRect struct {
-	Bits  uintptr
 	Pitch int32
+	Bits  uintptr
 }

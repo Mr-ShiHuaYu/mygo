@@ -75,6 +75,13 @@ func (r *Renderer) drawScene(b *gpu.Builder) error {
 	vp := [4]float32{float32(r.w), float32(r.h), 0, 0}
 	com(r.dev, devSetVertexShaderConstantF, 0, uintptr(unsafe.Pointer(&vp[0])), 1)
 	com(r.dev, devSetStreamSource, 0, r.vertexVB, 0, vertStride)
+	// The atlas is sampled at its texels: a glyph's coverage is the byte it
+	// was rasterized as, and filtering would blur it twice.
+	com(r.dev, devSetSamplerState, 0, d3dSampMinFilter, d3dTexFilterPoint)
+	com(r.dev, devSetSamplerState, 0, d3dSampMagFilter, d3dTexFilterPoint)
+	com(r.dev, devSetSamplerState, 0, d3dSampMipFilter, d3dTexFilterNone)
+	com(r.dev, devSetSamplerState, 0, d3dSampAddressU, d3dTexAddressClamp)
+	com(r.dev, devSetSamplerState, 0, d3dSampAddressV, d3dTexAddressClamp)
 	bound := uintptr(0)
 
 	for i := range b.Batches {

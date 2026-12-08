@@ -304,13 +304,15 @@ const (
 	d3dSampElementIndex = 12
 	d3dSampDMapDepth   = 13
 
-	d3dTexFilterNone        = 1
-	d3dTexFilterPoint       = 2
-	d3dTexFilterLinear      = 3
-	d3dTexFilterAnisotropic = 4
+	// D3DTEXF: the filter of a sampler.
+	d3dTexFilterNone          = 0
+	d3dTexFilterPoint         = 1
+	d3dTexFilterLinear        = 2
+	d3dTexFilterAnisotropic   = 3
 	d3dTexFilterPyramidalQuad = 6
 	d3dTexFilterGaussianQuad  = 7
 
+	// D3DTADDRESS: how a sampler reads outside its texture.
 	d3dTexAddressWrap   = 1
 	d3dTexAddressMirror = 2
 	d3dTexAddressClamp  = 3
@@ -448,7 +450,12 @@ const (
 	// the header puts at 19. Found by calling each with a level and seeing
 	// which one does not fault: 19 and 20 take arguments a null one lacks.
 	texGetLevelDesc = 17
-	texLockRect     = 18
-	texUnlockRect   = 21
-	texAddDirtyRect = 19
+	texLockRect     = 19
+	texUnlockRect   = 20
+	texAddDirtyRect = 18
+
+	// Checked by dumping what each method writes into a clean buffer: 17
+	// answers a D3DSURFACE_DESC (format 21, 64x64), 18 answers a pointer,
+	// and 19 answers {256, pointer}, which is the pitch and the memory a
+	// 64x64 A8R8G8B8 level locks into.
 )
