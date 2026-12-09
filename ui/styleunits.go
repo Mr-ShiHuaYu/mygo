@@ -129,10 +129,13 @@ func checkStyleUnits() {
 		}
 	}
 	mem := reflect.TypeFor[styleattr.Mem]()
+	// A slot is a pointer's width: 4 bytes on 386, 8 otherwise. ptrs is
+	// indexed by slot (see styleUnits), so the Mem check must be too.
+	slot := unsafe.Sizeof(uintptr(0))
 	for i := range mem.NumField() {
 		f := mem.Field(i)
 		p := f.Type.Kind() == reflect.UnsafePointer
-		for w := f.Offset / 8; w < (f.Offset+f.Type.Size())/8; w++ {
+		for w := f.Offset / slot; w < (f.Offset+f.Type.Size())/slot; w++ {
 			if ptrs[w] != p {
 				panic("ui: internal/styleattr/units.go is out of date (Mem): go test ./ui -run TestStyleUnits -update")
 			}
