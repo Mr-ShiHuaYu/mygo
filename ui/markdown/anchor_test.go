@@ -273,6 +273,72 @@ func TestAnchorBlockFollowsLinks(t *testing.T) {
 	}
 }
 
+// TestViewAnchorDuplicateHeadings checks that headings of the same text
+// take numbered anchors in document order, as GitHub's: the second
+// "Install" is #install-1, and a slug a heading already has is skipped.
+func TestViewAnchorDuplicateHeadings(t *testing.T) {
+	spacer := strings.Repeat("Spacer paragraph.\n\n", 30)
+	source := spacer + "## Install\n\n" + spacer + "## Install 1\n\n" + spacer + "## Install\n\n" + spacer + "## Install\n\n" + spacer
+	scrollFor := func(anchor string) float32 {
+		scroll := ui.NewScrollState()
+		o := Options{Anchor: func() string { return anchor }}
+		tt := ui.NewTester(func() {
+			ui.ScrollView().TrackScroll(scroll).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				View(source, &o)
+			})
+		}, 400, 160)
+		tt.Advance(time.Second)
+		return scroll.Y()
+	}
+	// GitHub's: install, install-1 (the heading "Install 1"), then the
+	// second "Install" skips install-1 and takes install-2, the third
+	// install-3.
+	var last float32
+	for _, a := range []string{"#install", "#install-1", "#install-2", "#install-3"} {
+		y := scrollFor(a)
+		if y <= last {
+			t.Fatalf("%s scrolls to %g, want past %g", a, y, last)
+		}
+		last = y
+	}
+	if y := scrollFor("#install-4"); y != 0 {
+		t.Errorf("#install-4 scrolls to %g, want no heading", y)
+	}
+}
+
+// TestHeadingAnchorsAsGitHub checks each heading's anchor against the
+// ones GitHub gives the same headings in a repository's file: a slug an
+// earlier heading took, even as its own text ("foo-1"), takes the next
+// free number.
+func TestHeadingAnchorsAsGitHub(t *testing.T) {
+	heads := []string{"foo", "foo", "foo-1", "foo", "Install", "Install 1", "Install", "Install", "bar-1", "bar", "bar", "baz", "baz", "baz-1"}
+	github := []string{"foo", "foo-1", "foo-1-1", "foo-2", "install", "install-1", "install-2", "install-3", "bar-1", "bar", "bar-2", "baz", "baz-1", "baz-1-1"}
+	var src strings.Builder
+	for _, h := range heads {
+		src.WriteString("# " + h + "\n\npara\n\n")
+	}
+	st := &viewState{doc: parser.Parse(src.String())}
+	var blocks []int
+	for i := 1; i < st.doc.Len(); i++ {
+		if st.doc.Block(i).Kind == parser.Heading {
+			blocks = append(blocks, i)
+		}
+	}
+	if len(blocks) != len(heads) {
+		t.Fatalf("%d headings, want %d", len(blocks), len(heads))
+	}
+	for k, a := range github {
+		if got := st.headingNamed(a); got != blocks[k] {
+			t.Errorf("#%s is block %d, want %d (heading %d, %q)", a, got, blocks[k], k, heads[k])
+		}
+	}
+	for _, a := range []string{"foo-3", "bar-1-1", "install-4", "baz-2"} {
+		if got := st.headingNamed(a); got != -1 {
+			t.Errorf("#%s is block %d, want none", a, got)
+		}
+	}
+}
+
 // TestViewLinkMenu checks that Options.LinkMenu gives each link with a
 // destination a context menu of its own, told which link it is, in View
 // and in Stream, while the text around it, links to #a-heading, footnote
