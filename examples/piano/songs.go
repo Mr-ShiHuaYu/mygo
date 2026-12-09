@@ -103,6 +103,10 @@ func (p *piano) play(s *song) {
 	p.timers = append(p.timers, p.c.After(at, func() {
 		p.timers = nil
 		p.song.Set(nil)
+		if p.loop {
+			// Start the same tune again, so it plays without end.
+			p.play(s)
+		}
 	}))
 }
 

@@ -33,6 +33,7 @@ type piano struct {
 	song     *ui.Signal[*song] // the tune playing, or nil
 	songHeld []int             // the notes it holds
 	timers   []func()          // the tune's events to come, to cancel
+	loop     bool              // start the tune again when it ends
 	keysDown map[ui.Key]int    // the computer's keys held, with the note each pressed
 	scale    float32           // of the keyboard drawn, to its full size
 	// strike sounds note until the function it returns damps it: the
@@ -379,12 +380,18 @@ func (p *piano) draw(pt *ui.Painter, r ui.Rect) {
 
 func main() {
 	p := newPiano()
+	// This build plays the first song, Twinkle Twinkle, again and again
+	// from the moment the window opens.
+	p.loop = true
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:   "Piano",
+			Title:   "钢琴 · 小星星（循环）",
 			Width:   int(keyboardWidth) + 48,
 			Height:  330,
-			Content: ui.View(p.view),
+			Content: ui.View(func() {
+				p.view()          // sets p.c and p.kb, which play needs
+				p.play(songs[0])  // start the first song on a loop
+			}),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
