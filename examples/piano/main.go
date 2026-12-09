@@ -389,8 +389,10 @@ func main() {
 			Width:   int(keyboardWidth) + 48,
 			Height:  330,
 			Content: ui.View(func() {
-				p.view()          // sets p.c and p.kb, which play needs
-				p.play(songs[0])  // start the first song on a loop
+				p.view() // sets p.c and p.kb, which play needs
+				// A component body may only read signals, but play writes
+				// p.song. Start on the next tick, once the body is done.
+				p.c.After(0, func() { p.play(songs[0]) })
 			}),
 		})
 	})
