@@ -22,10 +22,13 @@ type Content interface {
 	// AttachContent connects the content to its window. NewWindow calls it
 	// on the main thread; only MyGo's own packages implement it.
 	AttachContent(conn *surface.Conn)
-	// Software reports whether the content draws its frames in memory rather
-	// than on a GPU. A backend needs to know: a window without a redirection
-	// bitmap has nothing to show of a frame drawn in memory, which GDI
-	// presents through it.
+}
+
+// softwareContent is optional: a content that draws in memory, as Windows
+// XP's does, reports it so the backend keeps the window's redirection bitmap
+// for GDI to present frames through. Keeping it separate from Content lets
+// other implementations of Content compile unchanged.
+type softwareContent interface {
 	Software() bool
 }
 

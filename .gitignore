@@ -47,3 +47,6 @@ docker/xp/test-run.log
 # Environment backups: hundreds of megabytes, kept outside git. The export and
 # restore scripts in docker/xp/backup/ are versioned instead.
 docker/xp/dist/
+# Build products: rebuilt by build-xp.sh and go build, never versioned.
+/counter-native-xp.exe
+/examples/showcase/showcase.exe

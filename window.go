@@ -710,8 +710,8 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 	popts := w.platformOptions(&opts)
 	popts.BackgroundColor = w.backgroundColor()
 	popts.Surface = opts.Content != nil
-	if opts.Content != nil {
-		popts.SoftwareSurface = opts.Content.Software()
+	if c, ok := opts.Content.(softwareContent); ok {
+		popts.SoftwareSurface = c.Software()
 	}
 	popts.OwnScene = opts.OwnScene
 	if opts.Transparent {
