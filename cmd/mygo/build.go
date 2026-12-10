@@ -160,6 +160,11 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	if opts.overlay, err = frontendFiles(c, opts.pkg, work); err != nil {
 		return err
 	}
+	if !opts.debug {
+		if err := catalogOverlay(c, work, opts.overlay); err != nil {
+			return err
+		}
+	}
 
 	var built []string
 	for _, p := range targets {
