@@ -510,6 +510,92 @@ func rtlAt(runs []bidiRun, from, i int) bool {
 
 // shape shapes one paragraph: HarfBuzz for the glyphs of each run of one
 // style, then the line breaks of wrap_386.go to fit the width.
+// covers reports whether the face has a glyph for r. SimSun, XP's default
+// UI font, lacks some symbols (U+2212 minus) that Arial and Segoe UI have;
+// a rune absent from the face shapes as .notdef, a blank box.
+func (xf *xpface) covers(r rune) bool {
+	if xf == nil || xf.face == nil {
+		return false
+	}
+	_, ok := xf.face.Font.NominalGlyph(r)
+	return ok
+}
+
+// runCovered reports whether face can draw every rune of text[from:to].
+func (e *xpEngine) runCovered(face *xpface, text []rune, from, to int) bool {
+	for i := from; i < to; i++ {
+		if !face.covers(text[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// xpFallbackRunes are the few symbols absent from SimSun, XP's default UI
+// font, but present in Arial/Segoe UI. They are handled one by one rather
+// than by a general "any missing rune" rule on purpose: a broad rule would
+// also move scripts like Hebrew, which SimSun lacks, to Arial and change
+// their shaping and line widths. Only these known UI glyphs are remapped.
+var xpFallbackRunes = map[rune]bool{
+	'−': true, // U+2212 MINUS SIGN, the counter's decrement button
+}
+
+// faceForRune returns a different face that can draw r when r is a known
+// fallback rune the base face lacks; otherwise it returns base. Keeping the
+// set narrow avoids reshaping whole scripts that a font happens not to cover.
+func (e *xpEngine) faceForRune(base *xpface, r rune) *xpface {
+	if base.covers(r) || !xpFallbackRunes[r] {
+		return base
+	}
+	for _, nf := range xpFontNames {
+		if fam := e.families[strings.ToLower(nf.family)]; fam != nil {
+			for _, f := range fam.faces {
+				if f != base && f.covers(r) {
+					return f
+				}
+			}
+		}
+	}
+	return base
+}
+
+// shapeRun shapes text[from:to] with one face and appends its glyphs.
+func (e *xpEngine) shapeRun(glyphs []Glyph, text []rune, from, to int, xf *xpface, size float32, runDir di.Direction, st Style, rtl bool) []Glyph {
+	if to <= from || xf == nil {
+		return glyphs
+	}
+	ppem := uint16(math.Round(float64(size)))
+	if ppem < 1 {
+		ppem = 1
+	}
+	xf.face.SetPpem(ppem, ppem)
+	f := e.fontOf(xf, size)
+	out := e.shaper.Shape(shaping.Input{
+		Text:         text,
+		RunStart:     from,
+		RunEnd:       to,
+		Direction:    runDir,
+		Face:         xf.face,
+		Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
+		Language:     language.NewLanguage(st.Lang),
+		FontFeatures: xpFeatures(st.Features),
+	})
+	for _, g := range out.Glyphs {
+		glyphs = append(glyphs, Glyph{
+			Font:    f,
+			ID:      uint32(g.GlyphID),
+			Size:    size,
+			X:       0,
+			Y:       0,
+			Advance: xpAdvance(text, g, st.LetterSpacing),
+			Cluster: g.ClusterIndex,
+			Runes:   0,
+			RTL:     rtl,
+		})
+	}
+	return glyphs
+}
+
 func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
 	if len(text) == 0 {
 		return nil
@@ -579,33 +665,24 @@ func (e *xpEngine) shape(text []rune, style Style, spans []Span, width float32, 
 			if next := nextObject(spans, at); next >= 0 && next < end {
 				end = next
 			}
-			// HarfBuzz takes the size in pixels (1/64 px fixed point);
-			// its output advances are already in pixels.
-			out := e.shaper.Shape(shaping.Input{
-				Text:         text,
-				RunStart:     at,
-				RunEnd:       end,
-				Direction:    runDir,
-				Face:         xf.face,
-				Size:         fixed.Int26_6(math.Round(float64(size) * 64)),
-				Language:     language.NewLanguage(p.style.Lang),
-				FontFeatures: xpFeatures(p.style.Features),
-			})
-			for _, g := range out.Glyphs {
-				glyphs = append(glyphs, Glyph{
-					Font:    f,
-					ID:      uint32(g.GlyphID),
-					Size:    size,
-					X:       0,
-					Y:       0,
-					Advance: xpAdvance(text, g, p.style.LetterSpacing),
-					Cluster: g.ClusterIndex,
-					// Runes is the layout's: it counts the runes a
-					// cluster covers, and leaves an ellipsis's glyph at
-					// zero.
-					Runes: 0,
-					RTL:   runRTL,
-				})
+			// Shape the run with one face when it covers every rune, as it
+			// normally does; kerning and ligatures then work as before. Only
+			// when a rune is missing do we split, giving that rune a face
+			// that has it (SimSun lacks U+2212, which Arial has), so it
+			// draws instead of an empty .notdef box.
+			if e.runCovered(xf, text, at, end) {
+				glyphs = e.shapeRun(glyphs, text, at, end, xf, size, runDir, p.style, runRTL)
+			} else {
+				seg := at
+				face := e.faceForRune(xf, text[at])
+				for i := at + 1; i < end; i++ {
+					if next := e.faceForRune(xf, text[i]); next != face {
+						glyphs = e.shapeRun(glyphs, text, seg, i, face, size, runDir, p.style, runRTL)
+						seg, face = i, next
+					}
+				}
+				// The last stretch runs to end; shape it too.
+				glyphs = e.shapeRun(glyphs, text, seg, end, face, size, runDir, p.style, runRTL)
 			}
 			at = end
 		}

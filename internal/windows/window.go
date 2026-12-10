@@ -1407,7 +1407,15 @@ func (w *window) Show() {
 		w.ShowInactive()
 		return
 	}
-	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
+	// A window whose first frame was drawn while hidden must paint that frame
+	// once it shows. DWM builds do this by uncloaking (cloaked && drawn). A
+	// build without DWM, as Windows XP is, cannot cloak: dwmSetAttr fails, so
+	// cloaked is false and the frame waits in hiddenPix. A flyout especially
+	// gets no WM_PAINT once shown (it is a popup owned by its parent), so
+	// without this it shows an empty frame whose content is only clickable.
+	// Replay a held frame in that case too.
+	if w.surface != nil && !w.IsVisible() &&
+		(w.surface.cloaked && w.surface.drawn || w.surface.hiddenPix != nil) {
 		defer w.surface.showDrawn()()
 	}
 	if w.showMaximized {
@@ -1420,7 +1428,8 @@ func (w *window) Show() {
 }
 
 func (w *window) ShowInactive() {
-	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
+	if w.surface != nil && !w.IsVisible() &&
+		(w.surface.cloaked && w.surface.drawn || w.surface.hiddenPix != nil) {
 		defer w.surface.showDrawn()()
 	}
 	if w.showMaximized {
