@@ -847,7 +847,10 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			// yet: see fillUncovered.
 			brush = w.surface.bgBrush
 		}
-		if brush != 0 && w.vibrancy == "" {
+		// Windows XP has no DWM, so a material cannot show through the
+		// window: when one is requested the classic background must still
+		// be painted, or the surface leaves an unpainted white frame.
+		if brush != 0 && (w.vibrancy == "" || !xpDWM) {
 			var r rect
 			procGetClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
 			procFillRect.Call(wp, uintptr(unsafe.Pointer(&r)), brush)
@@ -1738,6 +1741,12 @@ func (w *window) plainTransparentFrame() bool {
 
 func (w *window) applyTransparentFramePolicy() {
 	if !w.frameless || !w.opts.Transparent {
+		return
+	}
+	if !xpDWM {
+		// Windows XP has no DWM, so there is no non-client rendering
+		// policy to set: the classic frame is all there is. dwmSetAttr
+		// fails there and would only log a misleading error (#XP).
 		return
 	}
 	policy := int32(0) // DWMNCRP_USEWINDOWSTYLE
