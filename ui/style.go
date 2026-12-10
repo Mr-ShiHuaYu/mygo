@@ -890,9 +890,12 @@ func (t *styleTable) sweep(held func(keep func(id uint32))) {
 	t.grown, t.next = 0, max(styleSweepAt, n)
 }
 
-// styleWords is the size of a Style in 8-byte words, rounded up: a 32-bit
-// build's Style is a half word over, and its last word is padded with zeros.
-const styleWords = (unsafe.Sizeof(cstyle{}) + 7) / 8
+// styleWord is the size of the words a Style is made of, a pointer's:
+// 8 bytes, or 4 on 32-bit targets.
+const styleWord = unsafe.Sizeof(uintptr(0))
+
+// styleWords is the size of a Style in words.
+const styleWords = unsafe.Sizeof(cstyle{}) / styleWord
 
 // styleLayout is where a Style holds its value, from its type: which
 // bytes of a word are padding between fields (canon zeroes them), where
@@ -906,22 +909,12 @@ var styleLayout = func() (l struct {
 	strs  []uintptr
 	spans [][2]uintptr
 	// strWords are where the strings' words go in hash's lanes.
-	strWords []styleWord
+	strWords []styleLane
 }) {
-	// The words are read eight bytes at a time, so the size has to divide
-	// into them. On a 32-bit build the type is only 4-byte aligned, and a
-	// *uint64 through it would be a misaligned read: words copies those
-	// builds' bytes into an aligned array first (words_unaligned.go).
-	// A 32-bit build's Style need not divide into whole words: its pointers
-	// are four bytes, so the size comes out a half word over. words pads the
-	// last word with zeros there, which keeps equal styles equal.
-	if unsafe.Sizeof(cstyle{}) < 8 {
-		panic("ui: Style is smaller than a word")
+	if unsafe.Sizeof(cstyle{})%styleWord != 0 || unsafe.Alignof(cstyle{}) < styleWord {
+		panic("ui: Style is not made of whole words")
 	}
-	// One bit per byte, in words: a 32-bit Style ends half a word over, so
-	// this is rounded up like styleWords.
-	var mask [styleWords]uint64
-	limit := int(unsafe.Sizeof(cstyle{}))
+	var mask [styleWords]uintptr
 	var walk func(t reflect.Type, at uintptr)
 	walk = func(t reflect.Type, at uintptr) {
 		switch t.Kind() {
@@ -945,30 +938,21 @@ var styleLayout = func() (l struct {
 			panic("ui: a Style holds a " + t.String())
 		}
 		for b := at; b < at+t.Size(); b++ {
-			if int(b) >= limit {
-				break
-			}
-			if w := int(b / 8); w < len(mask) {
-				mask[w] |= 0xff << (b % 8 * 8)
-			}
+			mask[b/styleWord] |= 0xff << (b % styleWord * 8)
 		}
 	}
 	walk(reflect.TypeFor[cstyle](), 0)
 	for i, m := range mask {
-		if m != ^uint64(0) {
+		if m != ^uintptr(0) {
 			l.pads = append(l.pads, stylePad{uint32(i), m})
 		}
 	}
 	from := uintptr(0)
-	// The words a string header takes: two on a 64-bit build, one on a
-	// 32-bit one. Taken from the size rather than from the offsets, which on
-	// a 32-bit build may both fall in the same word.
-	per := int((unsafe.Sizeof("") + 7) / 8)
 	for _, at := range l.strs {
 		l.spans = append(l.spans, [2]uintptr{from, at})
 		from = at + unsafe.Sizeof("")
-		for j := 0; j < per; j++ {
-			l.strWords = append(l.strWords, styleWordAt(int(at/8)+j))
+		for w := at / styleWord; w < from/styleWord; w++ {
+			l.strWords = append(l.strWords, styleWordAt(int(w)))
 		}
 	}
 	l.spans = append(l.spans, [2]uintptr{from, unsafe.Sizeof(cstyle{})})
@@ -979,38 +963,31 @@ var styleLayout = func() (l struct {
 // of the fields in it.
 type stylePad struct {
 	i    uint32
-	keep uint64
+	keep uintptr
 }
 
-// A styleWord is where a word of a Style goes in hash: its lane, and how
+// A styleLane is where a word of a Style goes in hash: its lane, and how
 // far later words of the lane turn it.
-type styleWord struct {
+type styleLane struct {
 	lane, rot int
 }
 
 // styleWordAt returns where word i goes in hash's lanes.
-func styleWordAt(i int) styleWord {
+func styleWordAt(i int) styleLane {
 	steps := (int(styleWords) - 1 - i) / 8 // the lane's words after it
-	return styleWord{i % 8, steps * 7 % 64}
+	return styleLane{i % 8, steps * 7 % 64}
 }
+
+// words returns the words of s.
+func (s *cstyle) words() *[styleWords]uintptr { return (*[styleWords]uintptr)(unsafe.Pointer(s)) }
 
 // canon zeroes the padding between the fields of s, which copies of a
 // style made field by field may not have kept zero, so that equal styles
 // have the same bytes, but for the addresses of their strings.
 func (s *cstyle) canon() {
-	// By bytes, not words: a 32-bit build's Style is 4-byte aligned, and the
-	// zeroing has to work there too.
-	b := unsafe.Slice((*byte)(unsafe.Pointer(s)), unsafe.Sizeof(*s))
+	w := s.words()
 	for _, p := range styleLayout.pads {
-		for bit := 0; bit < 64; bit++ {
-			if p.keep&(1<<bit) == 0 {
-				// The last word of a 32-bit Style is half over its end.
-				if k := uintptr(p.i)*8 + uintptr(bit/8); k < uintptr(len(b)) {
-					b[k] = 0
-				}
-			}
-		}
-		_ = p.i
+		w[p.i] &= p.keep
 	}
 }
 
@@ -1049,42 +1026,29 @@ func (s *cstyle) equal(o *cstyle) bool {
 // a cycle a word, then mixes the lanes; equal styles hash the same, and
 // the table compares those that collide.
 func (s *cstyle) hash() uint64 {
-	var w [styleWords]uint64
-	ws := s.wordsInto(&w)
+	w := s.words()
 	var a, b, c, d, e, f, g, h uint64
 	i := 0
-	for ; i+8 <= len(ws); i += 8 {
-		a = bits.RotateLeft64(a, 7) ^ ws[i]
-		b = bits.RotateLeft64(b, 7) ^ ws[i+1]
-		c = bits.RotateLeft64(c, 7) ^ ws[i+2]
-		d = bits.RotateLeft64(d, 7) ^ ws[i+3]
-		e = bits.RotateLeft64(e, 7) ^ ws[i+4]
-		f = bits.RotateLeft64(f, 7) ^ ws[i+5]
-		g = bits.RotateLeft64(g, 7) ^ ws[i+6]
-		h = bits.RotateLeft64(h, 7) ^ ws[i+7]
+	for ; i+8 <= len(w); i += 8 {
+		a = bits.RotateLeft64(a, 7) ^ uint64(w[i])
+		b = bits.RotateLeft64(b, 7) ^ uint64(w[i+1])
+		c = bits.RotateLeft64(c, 7) ^ uint64(w[i+2])
+		d = bits.RotateLeft64(d, 7) ^ uint64(w[i+3])
+		e = bits.RotateLeft64(e, 7) ^ uint64(w[i+4])
+		f = bits.RotateLeft64(f, 7) ^ uint64(w[i+5])
+		g = bits.RotateLeft64(g, 7) ^ uint64(w[i+6])
+		h = bits.RotateLeft64(h, 7) ^ uint64(w[i+7])
 	}
 	lanes := [8]uint64{a, b, c, d, e, f, g, h}
-	for ; i < len(ws); i++ {
-		lanes[i%8] = bits.RotateLeft64(lanes[i%8], 7) ^ ws[i]
+	for ; i < len(w); i++ {
+		lanes[i%8] = bits.RotateLeft64(lanes[i%8], 7) ^ uint64(w[i])
 	}
 	// The strings by their text: their words, which fold in as any
 	// other, folded out.
-	// A string header is two words on a 64-bit build and one on a 32-bit
-	// one, which is how many strWords holds for it.
-	per := len(styleLayout.strWords) / len(styleLayout.strs)
 	for k, at := range styleLayout.strs {
 		p := unsafe.Add(unsafe.Pointer(s), at)
-		for j, sw := range styleLayout.strWords[k*per : (k+1)*per] {
-			// Byte by byte: the offset is not word-aligned on a 32-bit
-			// build, and the last word of a string header may run over its
-			// end there.
-			var word uint64
-			for n := 0; n < 8; n++ {
-				if off := 8*j + n; off < int(unsafe.Sizeof("")) {
-					word |= uint64(*(*byte)(unsafe.Add(p, off))) << (n * 8)
-				}
-			}
-			lanes[sw.lane&7] ^= bits.RotateLeft64(word, sw.rot)
+		for j, sw := range styleLayout.strWords[2*k : 2*k+2] {
+			lanes[sw.lane&7] ^= bits.RotateLeft64(uint64(*(*uintptr)(unsafe.Add(p, styleWord*uintptr(j)))), sw.rot)
 		}
 		if str := *(*string)(p); str != "" {
 			lanes[k&7] ^= uint64(len(str)) | uint64(str[0])<<32 | uint64(str[len(str)/2])<<40 | uint64(str[len(str)-1])<<48

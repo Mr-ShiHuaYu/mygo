@@ -200,12 +200,20 @@ type nodeExt struct {
 	// scrollRTL says it scrolls sideways from the right, as laid out
 	// right to left last.
 	scrollRTL bool
+	// followEnd says it keeps its end in view as what it holds grows or
+	// it shrinks, while it shows its end (Element.FollowEnd); endY is as
+	// far as it scrolled down as last laid out, its end then.
+	followEnd bool
+	endY      float32
 	// appScroll says onScroll is the app's (OnScroll), in place of a
 	// list's own wheel, which the notches of a wheel then do not glide.
 	appScroll bool
 	// under is how far it goes on under the window's inset at the
 	// bottom, past where layout ended it (extendUnderBottom).
 	under float32
+	// underTop is how far it goes on under the window's inset at the
+	// top, past where layout started it (extendUnderTop).
+	underTop float32
 	// over says its toolbar hid the node, as it did not fit, or the
 	// lines of the text it is in cut it (inline.go), with flagHidden:
 	// they show it again, unless the app hid it since.
