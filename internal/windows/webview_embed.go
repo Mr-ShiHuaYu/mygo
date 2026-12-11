@@ -334,14 +334,14 @@ func (w *window) automationProvider() uintptr {
 	return w.uia
 }
 
-// pagePoint converts a point of the screen, a POINTL as OLE passes it, to
-// the web view's pixels, as its composition controller takes them.
-func (w *window) pagePoint(pt uintptr) uintptr {
+// pagePoint converts a point of the screen to the web view's pixels, as its
+// composition controller takes them.
+func (w *window) pagePoint(x, y int32) point {
 	s := w.host.surface
-	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+	p := point{x, y}
 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&p)))
 	p.X, p.Y = w.toPage(p.X, p.Y)
-	return uintptr(uint32(p.X)) | uintptr(uint32(p.Y))<<32
+	return p
 }
 
 // PlaceWebViews shows the window's web views where the content shows
@@ -570,8 +570,7 @@ func (s *surface) forwardMouse(m uint32, wp, lp uintptr) bool {
 		}
 	}
 	lx, ly := v.toPage(pt.X, pt.Y)
-	local := uintptr(uint32(lx)) | uintptr(uint32(ly))<<32
-	comCall(v.comp, compSendMouseInput, uintptr(m), keys, uintptr(data), local)
+	sendMouseInput(v.comp, m, keys, uintptr(data), lx, ly)
 	switch m {
 	case wmLButtonUp, wmRButtonUp, wmMButtonUp, wmXButtonUp:
 		if keys&(0x01|0x02|0x10|0x20|0x40) == 0 { // MK_LBUTTON, MK_RBUTTON, MK_MBUTTON, MK_XBUTTON1, MK_XBUTTON2

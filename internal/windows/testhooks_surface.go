@@ -165,15 +165,14 @@ func TestDropFiles(hwnd uintptr, x, y float64, paths []string) (over, dropped bo
 	scale := float64(s.dpi()) / 96
 	pt := point{int32(x * scale), int32(y * scale)}
 	procClientToScreen.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-	pl := uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32 // a POINTL, passed by value
-	const all = dropEffectCopy | 2 | dropEffectLink         // and DROPEFFECT_MOVE, as Explorer allows
+	const all = dropEffectCopy | 2 | dropEffectLink // and DROPEFFECT_MOVE, as Explorer allows
 	effect := uint32(all)
-	comCall(s.dropTarget, 3, data, 0, pl, uintptr(unsafe.Pointer(&effect))) // DragEnter
+	callDropTargetWithPoint(s.dropTarget, 3, data, pt, uintptr(unsafe.Pointer(&effect))) // DragEnter
 	effect = all
-	comCall(s.dropTarget, 4, 0, pl, uintptr(unsafe.Pointer(&effect))) // DragOver
+	callDropTargetWithPoint(s.dropTarget, 4, 0, pt, uintptr(unsafe.Pointer(&effect))) // DragOver
 	over = effect == dropEffectCopy
 	effect = all
-	comCall(s.dropTarget, 6, data, 0, pl, uintptr(unsafe.Pointer(&effect))) // Drop
+	callDropTargetWithPoint(s.dropTarget, 6, data, pt, uintptr(unsafe.Pointer(&effect))) // Drop
 	return over, effect == dropEffectCopy
 }
 
@@ -189,12 +188,11 @@ func TestDropData(hwnd uintptr, x, y float64, d transfer.Data, ops transfer.Oper
 	scale := float64(s.dpi()) / 96
 	pt := point{int32(x * scale), int32(y * scale)}
 	procClientToScreen.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-	pl := uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32
 	effect := uint32(ops)
-	comCall(s.dropTarget, 3, data, 0, pl, uintptr(unsafe.Pointer(&effect)))
+	callDropTargetWithPoint(s.dropTarget, 3, data, pt, uintptr(unsafe.Pointer(&effect)))
 	operation = transfer.Operation(effect)
 	effect = uint32(ops)
-	comCall(s.dropTarget, 6, data, 0, pl, uintptr(unsafe.Pointer(&effect)))
+	callDropTargetWithPoint(s.dropTarget, 6, data, pt, uintptr(unsafe.Pointer(&effect)))
 	dropped = effect != 0
 	return
 }
@@ -216,21 +214,20 @@ func TestDragFiles(hwnd uintptr, x, y float64, paths []string) (dropped bool) {
 	scale := float64(s.dpi()) / 96
 	pt := point{int32(x * scale), int32(y * scale)}
 	procClientToScreen.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-	pl := uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32
 	const all = dropEffectCopy | dropEffectMove | dropEffectLink
 	effect := uint32(all)
-	comCall(s.dropTarget, 3, data, 0, pl, uintptr(unsafe.Pointer(&effect))) // DragEnter
+	callDropTargetWithPoint(s.dropTarget, 3, data, pt, uintptr(unsafe.Pointer(&effect))) // DragEnter
 	for end := time.Now().Add(5 * time.Second); effect == 0 && time.Now().Before(end); {
 		theBackend.Step()
 		effect = all
-		comCall(s.dropTarget, 4, 0, pl, uintptr(unsafe.Pointer(&effect))) // DragOver
+		callDropTargetWithPoint(s.dropTarget, 4, 0, pt, uintptr(unsafe.Pointer(&effect))) // DragOver
 	}
 	if effect == 0 {
 		comCall(s.dropTarget, 5) // DragLeave
 		return false
 	}
 	effect = all
-	comCall(s.dropTarget, 6, data, 0, pl, uintptr(unsafe.Pointer(&effect))) // Drop
+	callDropTargetWithPoint(s.dropTarget, 6, data, pt, uintptr(unsafe.Pointer(&effect))) // Drop
 	return effect != 0
 }
 

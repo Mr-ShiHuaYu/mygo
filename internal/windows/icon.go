@@ -71,8 +71,9 @@ func (shell) TypeIcon(ext string, size int) ([]byte, error) {
 func factoryIcon(factory uintptr, size int, path string) ([]byte, error) {
 	const iconOnly = 0x4 // SIIGBF_ICONONLY
 	var hbm uintptr
-	sz := uintptr(uint32(size)) | uintptr(uint32(size))<<32                                           // SIZE, by value
-	if r := comCall(factory, 3, sz, iconOnly, uintptr(unsafe.Pointer(&hbm))); failed(r) || hbm == 0 { // GetImage
+	// The SIZE arrives by value: two argument words on 32-bit Windows.
+	args := append(sizeArgs(int32(size)), iconOnly, uintptr(unsafe.Pointer(&hbm)))
+	if r := comCall(factory, 3, args...); failed(r) || hbm == 0 { // GetImage
 		return nil, hresultError(fmt.Sprintf("the icon of %q", path), r)
 	}
 	defer procDeleteObject.Call(hbm)

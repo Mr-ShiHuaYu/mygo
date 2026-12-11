@@ -103,29 +103,8 @@ func initDropTarget() {
 			}
 			return uintptr(t.refs)
 		}),
-		// DragEnter(data, keys, point, effect)
-		syscall.NewCallback(func(this, data, keys, pt, effect uintptr) uintptr {
-			t := target(this)
-			allowed := *(*uint32)(native(effect))
-			t.enter(data, allowed, keys)
-			if !t.overPage(keys, pt, effect) {
-				t.over(keys, pt, effect)
-			}
-			t.helperEnter(data, pt, effect)
-			return sOK
-		}),
-		// DragOver(keys, point, effect)
-		syscall.NewCallback(func(this, keys, pt, effect uintptr) uintptr {
-			t := target(this)
-			if !t.overPage(keys, pt, effect) {
-				t.over(keys, pt, effect)
-			}
-			if t.helper != 0 {
-				p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
-				comCall(t.helper, 5, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
-			}
-			return sOK
-		}),
+		dropEnterCallback(),
+		dropOverCallback(),
 		// DragLeave()
 		syscall.NewCallback(func(this uintptr) uintptr {
 			t := target(this)
@@ -138,31 +117,52 @@ func initDropTarget() {
 			t.leave()
 			return sOK
 		}),
-		// Drop(data, keys, point, effect)
-		syscall.NewCallback(func(this, data, keys, pt, effect uintptr) uintptr {
-			t := target(this)
-			if t.data != data {
-				t.enter(data, *(*uint32)(native(effect)), keys)
-			}
-			if v := t.pageAt(pt); v != nil {
-				if v != t.page {
-					t.overPage(keys, pt, effect) // enters it
-				}
-				comCall(v.comp3, comp3Drop, data, keys, v.pagePoint(pt), effect)
-				t.page = nil
-			} else {
-				t.leavePage()
-				t.over(keys, pt, effect)
-				t.drop(data, pt, effect)
-			}
-			if t.helper != 0 {
-				p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
-				comCall(t.helper, 6, data, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
-			}
-			t.leave()
-			return sOK
-		}),
+		dropCallback(),
 	}
+}
+
+// dragEnter handles IDropTarget::DragEnter.
+func (t *dropTarget) dragEnter(data, keys uintptr, x, y int32, effect uintptr) {
+	allowed := *(*uint32)(native(effect))
+	t.enter(data, allowed, keys)
+	if !t.overPage(keys, x, y, effect) {
+		t.over(keys, x, y, effect)
+	}
+	t.helperEnter(data, x, y, effect)
+}
+
+// dragOver handles IDropTarget::DragOver.
+func (t *dropTarget) dragOver(keys uintptr, x, y int32, effect uintptr) {
+	if !t.overPage(keys, x, y, effect) {
+		t.over(keys, x, y, effect)
+	}
+	if t.helper != 0 {
+		p := point{x, y}
+		comCall(t.helper, 5, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
+	}
+}
+
+// dragDrop handles IDropTarget::Drop.
+func (t *dropTarget) dragDrop(data, keys uintptr, x, y int32, effect uintptr) {
+	if t.data != data {
+		t.enter(data, *(*uint32)(native(effect)), keys)
+	}
+	if v := t.pageAt(x, y); v != nil {
+		if v != t.page {
+			t.overPage(keys, x, y, effect) // enters it
+		}
+		pageDrop(v.comp3, data, keys, v.pagePoint(x, y), effect)
+		t.page = nil
+	} else {
+		t.leavePage()
+		t.over(keys, x, y, effect)
+		t.drop(data, x, y, effect)
+	}
+	if t.helper != 0 {
+		p := point{x, y}
+		comCall(t.helper, 6, data, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
+	}
+	t.leave()
 }
 
 // acceptFileDrops makes the surface's window a drop target.
@@ -186,13 +186,13 @@ func (s *surface) revokeFileDrops() {
 // overPage passes the drag at a point of the screen on to the page of the
 // web view there, if one takes it, and reports whether one does: entering
 // it, the content hears that the drag left, and leaving it, the page.
-func (t *dropTarget) overPage(keys, pt, effect uintptr) bool {
-	v := t.pageAt(pt)
+func (t *dropTarget) overPage(keys uintptr, x, y int32, effect uintptr) bool {
+	v := t.pageAt(x, y)
 	if v == t.page {
 		if v == nil {
 			return false
 		}
-		comCall(v.comp3, comp3DragOver, keys, v.pagePoint(pt), effect)
+		pageDragOver(v.comp3, keys, v.pagePoint(x, y), effect)
 		return true
 	}
 	if !t.leavePage() {
@@ -202,17 +202,17 @@ func (t *dropTarget) overPage(keys, pt, effect uintptr) bool {
 		return false
 	}
 	t.page = v
-	comCall(v.comp3, comp3DragEnter, t.data, keys, v.pagePoint(pt), effect)
+	pageDragEnter(v.comp3, t.data, keys, v.pagePoint(x, y), effect)
 	return true
 }
 
 // pageAt returns the web view whose page takes a drag at a point of the
 // screen, if one does.
-func (t *dropTarget) pageAt(pt uintptr) *window {
+func (t *dropTarget) pageAt(x, y int32) *window {
 	if t.data == 0 {
 		return nil
 	}
-	v := t.s.webViewAt(t.s.screenDIP(pt))
+	v := t.s.webViewAt(t.s.screenDIP(x, y))
 	if v == nil || v.comp3 == 0 { // a runtime older than drags into pages
 		return nil
 	}
@@ -235,7 +235,7 @@ func (t *dropTarget) leavePage() bool {
 
 // over answers whether the content takes the files dragged to a point of
 // the screen, by the effect it lets the drop have.
-func (t *dropTarget) over(keys, pt, effect uintptr) {
+func (t *dropTarget) over(keys uintptr, x, y int32, effect uintptr) {
 	t.legacyLink = false
 	allowed := *(*uint32)(native(effect))
 	*(*uint32)(native(effect)) = dropEffectNone
@@ -250,9 +250,9 @@ func (t *dropTarget) over(keys, pt, effect uintptr) {
 	} else if keys&4 != 0 {
 		d.Offer.Suggested = transfer.Move
 	}
-	if x, y := t.s.screenDIP(pt); t.s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: x, Y: y, Drag: d}) {
+	if dx, dy := t.s.screenDIP(x, y); t.s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: dx, Y: dy, Drag: d}) {
 		*(*uint32)(native(effect)) = uint32(d.Operation)
-	} else if d.HasFiles && allowed&dropEffectLink != 0 && allowed&(dropEffectCopy|dropEffectMove) == 0 && t.s.fileDragOver(x, y) {
+	} else if d.HasFiles && allowed&dropEffectLink != 0 && allowed&(dropEffectCopy|dropEffectMove) == 0 && t.s.fileDragOver(dx, dy) {
 		// Preserve the pre-existing file-only link fallback. Serialized
 		// destinations and new sources continue to negotiate copy/move.
 		t.legacyLink = true
@@ -271,18 +271,18 @@ func (t *dropTarget) leave() {
 	t.data, t.drag, t.formats = 0, nil, nil
 	release(data)
 }
-func (t *dropTarget) helperEnter(data, pt, effect uintptr) {
+func (t *dropTarget) helperEnter(data uintptr, x, y int32, effect uintptr) {
 	if t.helper == 0 {
 		return
 	}
-	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+	p := point{x, y}
 	comCall(t.helper, 3, t.s.hwnd, data, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
 }
-func (t *dropTarget) drop(data, pt, effect uintptr) {
+func (t *dropTarget) drop(data uintptr, x, y int32, effect uintptr) {
 	if t.legacyLink {
 		*(*uint32)(native(effect)) = 0
-		x, y := t.s.screenDIP(pt)
-		if paths := droppedPaths(data); len(paths) > 0 && t.s.dropFiles(x, y, paths) {
+		dx, dy := t.s.screenDIP(x, y)
+		if paths := droppedPaths(data); len(paths) > 0 && t.s.dropFiles(dx, dy, paths) {
 			*(*uint32)(native(effect)) = dropEffectLink
 		}
 		return
@@ -347,8 +347,8 @@ func (t *dropTarget) drop(data, pt, effect uintptr) {
 		}
 		d.Data = transfer.New(transfer.NewItem(reps...))
 	}
-	x, y := t.s.screenDIP(pt)
-	if t.s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: x, Y: y, Drag: d, Files: nativeFiles}) {
+	dx, dy := t.s.screenDIP(x, y)
+	if t.s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: dx, Y: dy, Drag: d, Files: nativeFiles}) {
 		*(*uint32)(native(effect)) = uint32(d.Operation)
 	}
 }
@@ -365,10 +365,9 @@ func acceptEffect(allowed uint32) uint32 {
 	return dropEffectNone
 }
 
-// screenDIP converts a POINTL of the screen, passed by value, to DIPs
-// relative to the surface.
-func (s *surface) screenDIP(pt uintptr) (float64, float64) {
-	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+// screenDIP converts a point of the screen to DIPs relative to the surface.
+func (s *surface) screenDIP(x, y int32) (float64, float64) {
+	p := point{x, y}
 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&p)))
 	return s.toDIP(p.X), s.toDIP(p.Y)
 }
