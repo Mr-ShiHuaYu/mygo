@@ -18,7 +18,11 @@ import (
 func document(lines int) string {
 	var source strings.Builder
 	for i := range lines {
-		fmt.Fprintf(&source, "Line %d: editable text, 😀, العربية, עברית\n", i+1)
+		// The editor draws in a monospace face (Courier New on XP), which
+		// has Latin accents but no CJK, emoji or Arabic/Hebrew. Those runes
+		// shaped as .notdef boxes that looked like undeletable garbage, so
+		// keep the sample to glyphs this face actually has.
+		fmt.Fprintf(&source, "Line %d: editable text, café, résumé, naïve\n", i+1)
 	}
 	return source.String()
 }
