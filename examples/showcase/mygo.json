@@ -1,0 +1,10 @@
+{
+  "name": "Showcase",
+  "identifier": "com.mygo.showcase",
+  "version": "1.0.0",
+  "icon": "resources/icon.png",
+  "linux": {
+    "comment": "Every MyGo native UI example in one window",
+    "categories": ["Development"]
+  }
+}

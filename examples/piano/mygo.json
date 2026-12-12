@@ -1,0 +1,10 @@
+{
+  "name": "Piano",
+  "identifier": "com.mygo.piano",
+  "version": "1.0.0",
+  "icon": "resources/icon.png",
+  "linux": {
+    "comment": "A playable piano in native UI",
+    "categories": ["AudioVideo"]
+  }
+}

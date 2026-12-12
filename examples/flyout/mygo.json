@@ -1,0 +1,10 @@
+{
+  "name": "Flyout",
+  "identifier": "com.mygo.flyout",
+  "version": "1.0.0",
+  "icon": "resources/icon.png",
+  "linux": {
+    "comment": "Flyouts that open from a small window of native UI",
+    "categories": ["Development"]
+  }
+}
