@@ -50,14 +50,14 @@ func winresSyso(c *Config, goarch string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		images, err := iconImages(src)
+		payloads, err := iconPayloads(src)
 		if err != nil {
 			return nil, fmt.Errorf("icon: %w", err)
 		}
 		res[rtIcon] = map[uint16][]byte{}
 		var group bytes.Buffer
-		_ = binary.Write(&group, binary.LittleEndian, [3]uint16{0, 1, uint16(len(images))})
-		for i, img := range images {
+		_ = binary.Write(&group, binary.LittleEndian, [3]uint16{0, 1, uint16(len(payloads))})
+		for i, img := range payloads {
 			id := uint16(i + 1)
 			res[rtIcon][id] = img
 			dim := byte(windowsIconSizes[i])

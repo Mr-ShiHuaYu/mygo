@@ -48,41 +48,89 @@ func pngToICNS(src []byte) ([]byte, error) {
 // windowsIconSizes are the sizes of Windows icons, in pixels.
 var windowsIconSizes = []int{16, 24, 32, 48, 64, 128, 256}
 
-// renderedIcon holds the images iconImages rendered last, and the hash of
-// their source: mygo dev renders the icon of every Windows build.
+// windowsIconBMPMax is the largest size stored as a bitmap, the format
+// Windows XP reads. XP's shell predates PNG-compressed icons: a group whose
+// entries are all PNG draws as the generic blank icon, so the sizes it asks
+// for, up to 64 pixels, carry a 32-bit bottom-up bitmap with its AND mask.
+// The larger entries Vista and later pick stay PNG, which keeps the
+// executable small.
+const windowsIconBMPMax = 64
+
+// renderedIcon holds the payloads iconPayloads rendered last, and the hash
+// of their source: mygo dev renders the icon of every Windows build.
 var renderedIcon struct {
 	sync.Mutex
-	sum    [32]byte
-	images [][]byte
+	sum      [32]byte
+	payloads [][]byte
 }
 
-// iconImages renders src at each of the windowsIconSizes as PNG.
-func iconImages(src []byte) ([][]byte, error) {
+// iconPayloads renders src at each of the windowsIconSizes in the format the
+// .ico and the RT_ICON resources hold: a bitmap up to windowsIconBMPMax,
+// PNG above it.
+func iconPayloads(src []byte) ([][]byte, error) {
 	sum := sha256.Sum256(src)
 	renderedIcon.Lock()
 	defer renderedIcon.Unlock()
-	if renderedIcon.images != nil && renderedIcon.sum == sum {
-		return renderedIcon.images, nil
+	if renderedIcon.payloads != nil && renderedIcon.sum == sum {
+		return renderedIcon.payloads, nil
 	}
 	img, err := png.Decode(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
 	}
-	images := make([][]byte, len(windowsIconSizes))
+	payloads := make([][]byte, len(windowsIconSizes))
 	for i, s := range windowsIconSizes {
+		if s <= windowsIconBMPMax {
+			payloads[i] = icoBMP(resize(img, s))
+			continue
+		}
 		var p bytes.Buffer
 		if err := png.Encode(&p, resize(img, s)); err != nil {
 			return nil, err
 		}
-		images[i] = p.Bytes()
+		payloads[i] = p.Bytes()
 	}
-	renderedIcon.sum, renderedIcon.images = sum, images
-	return images, nil
+	renderedIcon.sum, renderedIcon.payloads = sum, payloads
+	return payloads, nil
 }
 
-// pngToICO renders a Windows .ico with PNG payloads.
+// icoBMP encodes img as the bitmap of an .ico entry: a BITMAPINFOHEADER, the
+// 32-bit BGRA pixels bottom row first, then the 1-bit AND mask, also bottom
+// row first, whose set bits mark the transparent pixels.
+func icoBMP(img *image.NRGBA) []byte {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	stride := (w + 31) / 32 * 4
+	pixels := w * h * 4
+	out := make([]byte, 40+pixels+stride*h)
+	le := binary.LittleEndian
+	le.PutUint32(out[0:], 40)              // biSize
+	le.PutUint32(out[4:], uint32(w))       // biWidth
+	le.PutUint32(out[8:], uint32(2*h))     // biHeight: the pixels and the mask
+	le.PutUint16(out[12:], 1)              // biPlanes
+	le.PutUint16(out[14:], 32)             // biBitCount
+	le.PutUint32(out[20:], uint32(pixels)) // biSizeImage
+	rgba := out[40 : 40+pixels]
+	mask := out[40+pixels:]
+	for y := 0; y < h; y++ {
+		row := rgba[(h-1-y)*w*4:]
+		bits := mask[(h-1-y)*stride:]
+		for x := 0; x < w; x++ {
+			c := img.NRGBAAt(b.Min.X+x, b.Min.Y+y)
+			p := row[x*4:]
+			p[0], p[1], p[2], p[3] = c.B, c.G, c.R, c.A
+			if c.A == 0 {
+				bits[x/8] |= 0x80 >> (x % 8)
+			}
+		}
+	}
+	return out
+}
+
+// pngToICO renders a Windows .ico for the installer, in the same formats as
+// the resource of the executable.
 func pngToICO(src []byte) ([]byte, error) {
-	images, err := iconImages(src)
+	payloads, err := iconPayloads(src)
 	if err != nil {
 		return nil, err
 	}
@@ -97,10 +145,10 @@ func pngToICO(src []byte) ([]byte, error) {
 		}
 		out.Write([]byte{dim, dim, 0, 0})
 		_ = binary.Write(&out, binary.LittleEndian, [2]uint16{1, 32})
-		_ = binary.Write(&out, binary.LittleEndian, [2]uint32{uint32(len(images[i])), uint32(offset)})
-		offset += len(images[i])
+		_ = binary.Write(&out, binary.LittleEndian, [2]uint32{uint32(len(payloads[i])), uint32(offset)})
+		offset += len(payloads[i])
 	}
-	for _, p := range images {
+	for _, p := range payloads {
 		out.Write(p)
 	}
 	return out.Bytes(), nil

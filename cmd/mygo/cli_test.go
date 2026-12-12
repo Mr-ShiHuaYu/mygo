@@ -130,6 +130,26 @@ func TestIcons(t *testing.T) {
 	if binary.LittleEndian.Uint16(ico[2:]) != 1 || binary.LittleEndian.Uint16(ico[4:]) != 7 {
 		t.Error("bad ico header")
 	}
+	// The sizes Windows XP asks for are bitmaps: XP's shell predates
+	// PNG-compressed icons and draws the generic blank icon when every
+	// entry of the group is a PNG. The large entries stay PNG for Vista.
+	for i, s := range windowsIconSizes {
+		e := 6 + 16*i
+		size := int(binary.LittleEndian.Uint32(ico[e+8:]))
+		payload := ico[int(binary.LittleEndian.Uint32(ico[e+12:])):][:size]
+		if s <= windowsIconBMPMax {
+			want := 40 + s*s*4 + (s+31)/32*4*s
+			if binary.LittleEndian.Uint32(payload) != 40 ||
+				binary.LittleEndian.Uint32(payload[8:]) != uint32(2*s) ||
+				size != want {
+				t.Errorf("%d px entry: want a %d byte bitmap, got %d bytes", s, want, size)
+			}
+			continue
+		}
+		if !bytes.HasPrefix(payload, []byte("\x89PNG")) {
+			t.Errorf("%d px entry: want a PNG", s)
+		}
+	}
 }
 
 func TestWriteUniversal(t *testing.T) {
