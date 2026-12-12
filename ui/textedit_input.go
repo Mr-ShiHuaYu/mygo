@@ -769,6 +769,39 @@ func (ed *textEdit) pointer(ev PointerEvent) {
 	ed.dragStep()
 }
 
+func (ed *textEdit) canPastePrimary(Point) bool {
+	return ed.alive() && !ed.readOnly
+}
+
+func (ed *textEdit) pastePrimary(at Point, text string) {
+	if !ed.alive() || ed.readOnly || text == "" {
+		return
+	}
+	l, t, _, _ := ed.e.style(ed.id).edges()
+	ed.relayout()
+	x, y := at.X-l+ed.scrollX, at.Y-t+ed.scrollY
+	if !ed.multi {
+		y = 1
+	}
+	if ed.composing != "" {
+		ed.insert(ed.composing, false, 0, 0)
+		ed.relayout()
+	}
+	i := ed.indexAt(x, y)
+	ed.goal = false
+	ed.vis = visualSel{}
+	ed.anchor, ed.caret = i, i
+	if ed.onPaste != nil && ed.onPaste(text) {
+		ed.moved()
+		return
+	}
+	if s := ed.clean(text); s != "" {
+		ed.editSelection(s, editOther)
+	} else {
+		ed.moved()
+	}
+}
+
 // setSelection selects the runes from start to end, kept within the
 // text.
 // replaceText puts s in place of the runes from start to end as the

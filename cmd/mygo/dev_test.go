@@ -74,9 +74,12 @@ func skipWithoutSymlinks(t *testing.T) {
 }
 
 // TestMain lets the test binary play a development build of an app for
-// the launch tests, and mygo for makensis, which runs it to sign
-// uninstallers.
+// the launch tests, and mygo for the doctor and uninstaller signing tests.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		main()
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "sign-uninstaller" {
 		if err := runSignUninstaller(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "mygo:", err)
@@ -86,6 +89,9 @@ func TestMain(m *testing.M) {
 	}
 	switch os.Getenv("MYGO_FAKE_APP") {
 	case "":
+		// The builds of native libraries stay out of the user's cache;
+		// the tests of the cache name their own.
+		os.Setenv("MYGO_NATIVE_CACHE", "off")
 		// These tests build apps: they drive the Go toolchain, a C
 		// toolchain and the packaging tools (makensis, dpkg-deb, zig),
 		// none of which a Windows XP machine has. The CLI runs on the

@@ -391,12 +391,33 @@ to the configuration.
 
 ## mygo doctor
 
+```sh
+mygo doctor [--json]
+```
+
 Checks the development machine: Go, Bun and the webview of the platform,
 which projects with a web frontend need (on Linux GTK 4 too, and not
 WebKitGTK in a project whose `linux.webview` is `false`), and the tools of optional
 features: NSIS for Windows installers (which `mygo build` downloads on
 Windows), `signtool` or `osslsigncode` for signing Windows apps, `gh` for
 `-upload`, and Developer ID identities for signing macOS apps.
+
+Use `--json` in CI or editor integrations. It writes one JSON object to
+standard output. The object has `schemaVersion` (currently `1`),
+`platform` (`GOOS`), `arch` (`GOARCH`), `ok` (whether all required checks
+passed), and a `checks` array. Each check has a `name` that matches its
+text report label, a `status` and a human-readable `detail`.
+
+| Status | Meaning |
+|---|---|
+| `pass` | The check passed. |
+| `fail` | A required check failed. |
+| `warn` | A mobile development check reported a problem. |
+| `skip` | The check was inapplicable or an optional tool was missing. |
+
+Use `ok` and `status` for decisions in scripts. A failed required check
+still produces the full report and exits with status 1. The command exits
+with status 0 when all required checks pass, even with warnings or skips.
 
 ## mygo version
 
@@ -415,6 +436,7 @@ Prints the version of the CLI.
 | `MYGO_WINDOWS_CERTIFICATE_PASSWORD` | the password of `windows.certificate`, for `mygo build` |
 | `MYGO_CLI_BINARY` | a build of the CLI for the `mygo-cli` package to run |
 | `MYGO_ENV` | `production` makes an app behave like a production build, e.g. without the web inspector |
+| `MYGO_NATIVE_CACHE` | where the CLI keeps the [builds of native modules and libraries](native-modules.md#build-run-and-test), an absolute directory over the user's cache, or `off` to build them each run |
 | `MYGO_NATIVE_<NAME>` | the file of the [native library](native-modules.md#where-libraries-are-found) `<name>` (in upper case, with `_` for other characters than letters and digits) that package `ffi` loads, over the others |
 | `MYGO_LOCALE` | the language the app runs in, over the one it keeps, which `mygo dev -lang` sets |
 

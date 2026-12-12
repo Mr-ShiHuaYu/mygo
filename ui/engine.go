@@ -370,6 +370,9 @@ type engine struct {
 	// which the next takes up.
 	spareMoving  []movingRef
 	reduceMotion bool
+	// touchCfg is the system's thresholds of touch gestures, zero for
+	// MyGo's own (touch.go).
+	touchCfg platform.TouchConfig
 	// desktopReduce is whether the desktop asks for less motion, which
 	// the app's motion setting (Context.SetMotion) may override into
 	// reduceMotion.
@@ -621,6 +624,9 @@ type engine struct {
 	beforeLayout []func()
 	groupKeys    func(k KeyEvent) bool
 	overlayKeys  func(k KeyEvent) bool
+	// spatial moves the focus with the arrows by where the elements are
+	// (SetSpatialFocus).
+	spatial spatialKeys
 	// madeIn hears a Show, For or Dynamic make its elements anew, in the
 	// group it gives (Toolbar, which styles its buttons): nil until a
 	// widget that needs it is made.
@@ -652,6 +658,11 @@ type pointerGesture interface {
 	release(p Point, canceled bool) bool
 	// escape reports whether the gesture took Escape, giving up.
 	escape() bool
+	// lifts reports whether id is a source of what the gesture drags,
+	// which a finger held on it lifts (touch.go), and dragging whether
+	// the gesture drags now.
+	lifts(id nodeID) bool
+	dragging() bool
 	// paint paints over the frame.
 	paint(p *Painter)
 }
@@ -1777,7 +1788,7 @@ func (el Element) OnPress(fn func(down bool)) Element {
 func (el Element) OnPointer(fn func(PointerEvent)) Element {
 	if id := el.node(); id != 0 {
 		x := el.c.e.x(id)
-		x.onPointer, x.selects = beforePointer(fn, x.onPointer), false
+		x.onPointer, x.fingerPans = beforePointer(fn, x.onPointer), false
 		el.c.e.n(id).flags |= flagClickable
 	}
 	return el

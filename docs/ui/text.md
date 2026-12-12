@@ -127,7 +127,9 @@ selects all of it. Dragging near the edges of the scroll container it is
 in, or past them, scrolls it, faster nearer, the selection following the
 text coming in. Its context menu has Copy and Select All. On Linux the
 selection is also offered as the PRIMARY selection, which a middle click
-pastes in other apps, as GTK's labels do; the clipboard stays as it was:
+pastes in other apps and in MyGo's editable inputs (unless the desktop
+turned middle-click paste off), as GTK's widgets do; the clipboard stays
+as it was:
 
 ```go
 ui.Text(apiKey).Style(s.Font("monospace")).Selectable()
