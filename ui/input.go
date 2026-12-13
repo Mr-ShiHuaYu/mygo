@@ -497,6 +497,12 @@ func (e *engine) event(ev platform.SurfaceEvent) bool {
 	case platform.AccessibilityOn:
 		e.access, e.live = true, nil
 		e.retellAccess()
+		if e.laidW > 0 && !e.dirty() {
+			// The last frame shows what the window does: tell its tree at
+			// once (platform.AccessibilityOn), as the platform returns
+			// the elements it asked for after this, rather than none.
+			e.tellAccess()
+		}
 	case platform.AccessAction:
 		e.accessAction(ev)
 	case platform.SurfaceCommand, platform.SurfaceCommandEnabled:
@@ -592,6 +598,9 @@ func (e *engine) pointerMoved(p Point, mods Modifiers) {
 		return
 	}
 	e.hoverAt(p)
+	if e.tips != nil {
+		e.tips.pointerMoved()
+	}
 	e.track(p)
 	e.overBars(p)
 }
@@ -631,6 +640,7 @@ func (e *engine) pressHover(p Point) {
 
 // hoverAt moves the hover to what is at p.
 func (e *engine) hoverAt(p Point) {
+	e.stats.Hovers++
 	h, under := e.hitUnder(p)
 	// Over a scroll container's room where nothing takes the pointer, h
 	// is 0 and under the container: setHover would clear under only for
@@ -1031,7 +1041,7 @@ func (e *engine) pointerUp(p Point, button int, canceled bool, mods Modifiers) {
 	}
 	e.pointerTo(id, kind, p, button, clicks)
 	if !canceled && button == 0 && !e.pressTaken && (e.absRect(id).Contains(e.unpose(id, p)) || e.holdsAt(id, p)) {
-		if x := e.ext[id]; x != nil && x.onClick != nil && e.n(id).flags&flagDisabled == 0 {
+		if x := e.ext[id]; x != nil && x.onClick != nil && !e.disabledIn(id, 0) && e.shown(id) {
 			e.click(x, e.pressMods)
 		}
 	}
