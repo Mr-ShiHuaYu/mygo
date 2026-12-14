@@ -205,6 +205,8 @@ type MacOS struct {
 	// which builds compile on a Mac with Xcode 26 or later and skip
 	// elsewhere. The .icns from icon remains the fallback. Or it is an .icns
 	// in place of the one rendered from icon, for an icon drawn per size.
+	// Beside it, the same name with -dev, as AppIcon-dev.icon, is the
+	// development app's, when it exists.
 	Icon string `json:"icon"`
 	// MinimumSystemVersion is the oldest macOS version supported (default
 	// "13.0", the oldest Go's programs run on).
@@ -369,7 +371,9 @@ type Android struct {
 	// (default: from the version, major×10000 + minor×100 + patch).
 	VersionCode int `json:"versionCode"`
 	// Permissions are those the manifest declares, in addition to INTERNET,
-	// as "android.permission.CAMERA" or just "CAMERA".
+	// as "android.permission.CAMERA" or just "CAMERA". With
+	// MANAGE_EXTERNAL_STORAGE the app also asks for the legacy storage of
+	// Android 10 (requestLegacyExternalStorage).
 	Permissions []string `json:"permissions"`
 	// Keystore is the keystore of the upload key that signs release
 	// builds, KeyAlias the key's alias in it; their passwords come from
@@ -384,6 +388,9 @@ type Android struct {
 	// takes its subdomains; "example.com/s" only that path, leaving the
 	// host's other pages to the browser.
 	AppLinks []string `json:"appLinks"`
+	// ReceiveSharedText lists the app in Android's Share sheet for plain
+	// text and links (ACTION_SEND, text/plain). See mygo.App.OnOpenShare.
+	ReceiveSharedText bool `json:"receiveSharedText"`
 	// CleartextLocalhost lets the app's web views and requests reach
 	// localhost, 127.0.0.1 and ::1 over plain http, which Android refuses
 	// otherwise before Android 16: for a server of the app's own on the
@@ -432,6 +439,9 @@ type Android struct {
 	// activity-alias of MyGoActivity under this name, and MyGoActivity
 	// itself has none, so the launcher shows one icon.
 	LauncherAlias string `json:"launcherAlias"`
+	// DisableNavigationBarContrast lets app content supply the background
+	// for the three-button navigation bar on Android 10 and later.
+	DisableNavigationBarContrast bool `json:"disableNavigationBarContrast"`
 	// TVBanner puts the app on Android TV's launcher: the banner it shows
 	// there, a 320x180dp PNG or vector drawable (.xml). The manifest then
 	// declares LEANBACK_LAUNCHER, and leanback and a touchscreen as not
@@ -632,6 +642,24 @@ func (c *Config) validate() error {
 		}
 		if slices.Contains(c.Linux.Command[:i], cmd) {
 			return fmt.Errorf("linux.command names %q twice", cmd)
+		}
+	}
+	// Name, comment, maintainer and categories land raw on lines of
+	// the .desktop entry and the deb control file, as the catalog
+	// strings in languages.go are already held to: a break in any of
+	// them would forge whole extra fields there.
+	for _, f := range []struct{ what, v string }{
+		{"name", c.Name},
+		{"linux.comment", c.Linux.Comment},
+		{"linux.maintainer", c.Linux.Maintainer},
+	} {
+		if strings.ContainsFunc(f.v, unicode.IsControl) {
+			return fmt.Errorf("%s %q cannot hold control characters, such as line breaks", f.what, f.v)
+		}
+	}
+	for _, cat := range c.Linux.Categories {
+		if strings.ContainsFunc(cat, unicode.IsControl) {
+			return fmt.Errorf("linux.categories %q cannot hold control characters, such as line breaks", cat)
 		}
 	}
 	for _, f := range c.MacOS.Formats {
@@ -1060,8 +1088,7 @@ func (c *Config) devIcon() string {
 	if c.Icon == "" {
 		return ""
 	}
-	ext := filepath.Ext(c.Icon)
-	dev := strings.TrimSuffix(c.Icon, ext) + "-dev" + ext
+	dev := devIconPath(c.Icon)
 	if !fileExists(c.path(dev)) {
 		return ""
 	}
@@ -1085,4 +1112,10 @@ func olderMacOS(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// devIconPath names the -dev sibling of icon, preserving its extension.
+func devIconPath(icon string) string {
+	ext := filepath.Ext(icon)
+	return strings.TrimSuffix(icon, ext) + "-dev" + ext
 }
