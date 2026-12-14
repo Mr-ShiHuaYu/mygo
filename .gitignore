@@ -50,3 +50,4 @@ docker/xp/dist/
 # Build products: rebuilt by build-xp.sh and go build, never versioned.
 /counter-native-xp.exe
 /examples/showcase/showcase.exe
+HANDBOOK.md
