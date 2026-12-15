@@ -115,10 +115,20 @@ func TestFolderCheck(t *testing.T) {
 	if hr := comCall(p, 3, dlg); hr != sOK {
 		t.Errorf("OnFileOk = %#x, want S_OK", hr)
 	}
-	for i := 4; i <= 6; i++ {
-		if hr := comCall(p, i, dlg, 0); hr != sOK {
-			t.Errorf("method %d = %#x, want S_OK", i, hr)
-		}
+	// Each method gets exactly the arguments COM passes it: on 386 a
+	// stdcall callback pops its declared argument count, so an extra or
+	// missing word corrupts the stack inside the modal dialog loop.
+	if hr := comCall(p, 4, dlg, 0); hr != sOK { // OnFolderChanging(dialog, folder)
+		t.Errorf("OnFolderChanging = %#x, want S_OK", hr)
+	}
+	if hr := comCall(p, 5, dlg); hr != sOK { // OnFolderChange(dialog)
+		t.Errorf("OnFolderChange = %#x, want S_OK", hr)
+	}
+	if hr := comCall(p, 6, dlg); hr != sOK { // OnSelectionChange(dialog)
+		t.Errorf("OnSelectionChange = %#x, want S_OK", hr)
+	}
+	if hr := comCall(p, 8, dlg); hr != sOK { // OnTypeChange(dialog)
+		t.Errorf("OnTypeChange = %#x, want S_OK", hr)
 	}
 	unadvise()
 	release(dlg)

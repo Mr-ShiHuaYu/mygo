@@ -531,24 +531,42 @@ func (e *xpEngine) runCovered(face *xpface, text []rune, from, to int) bool {
 	return true
 }
 
-// xpFallbackRunes are the few symbols absent from SimSun, XP's default UI
-// font, but present in Arial/Segoe UI. They are handled one by one rather
-// than by a general "any missing rune" rule on purpose: a broad rule would
-// also move scripts like Hebrew, which SimSun lacks, to Arial and change
-// their shaping and line widths. Only these known UI glyphs are remapped.
-var xpFallbackRunes = map[rune]bool{
-	'−': true, // U+2212 MINUS SIGN, the counter's decrement button
-}
-
-// faceForRune returns a different face that can draw r when r is a known
-// fallback rune the base face lacks; otherwise it returns base. Keeping the
-// set narrow avoids reshaping whole scripts that a font happens not to cover.
+// faceForRune returns a face other than base that can draw r when base
+// lacks its glyph; otherwise it returns base. XP's fonts cover different
+// scripts (Courier New has no Chinese, SimSun has no U+2212 minus), so a
+// rune absent from the style's face falls back to the first XP font that
+// has it, then to the app's registered fonts and any other loaded family.
+// Without this, Chinese text in a monospace style (a TextArea or input's
+// placeholder, say) draws as .notdef boxes on the 386 engine, which
+// DirectWrite's system font fallback does on newer Windows.
 func (e *xpEngine) faceForRune(base *xpface, r rune) *xpface {
-	if base.covers(r) || !xpFallbackRunes[r] {
+	if base.covers(r) {
 		return base
 	}
 	for _, nf := range xpFontNames {
 		if fam := e.families[strings.ToLower(nf.family)]; fam != nil {
+			for _, f := range fam.faces {
+				if f != base && f.covers(r) {
+					return f
+				}
+			}
+		}
+	}
+	// Fonts the app registered, and any other loaded family, in a stable
+	// order so equal runs pick the same face.
+	seen := map[*xpfamily]bool{}
+	for _, fams := range []map[string]*xpfamily{e.appFonts, e.families} {
+		keys := make([]string, 0, len(fams))
+		for k := range fams {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fam := fams[k]
+			if fam == nil || seen[fam] {
+				continue
+			}
+			seen[fam] = true
 			for _, f := range fam.faces {
 				if f != base && f.covers(r) {
 					return f

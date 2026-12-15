@@ -64,12 +64,12 @@ func copyUTF16(dst []uint16, s string) {
 }
 
 type tray struct {
-	b     *Backend
-	h     platform.TrayHandler
-	id    uint32
-	icon  uintptr
-	tip   string
-	menu  *platform.Menu
+	b      *Backend
+	h      platform.TrayHandler
+	id     uint32
+	icon   uintptr
+	tip    string
+	menu   *platform.Menu
 	added  bool
 	hidden bool
 	// refused is whether the notification area refused the icon's last
@@ -122,6 +122,12 @@ func (b *Backend) addNewTrays() {
 func (t *tray) data(flags uint32) notifyIconData {
 	d := notifyIconData{Wnd: t.b.appHwnd, ID: t.id, Flags: flags | nifMessage, CallbackMessage: wmAppTray, Icon: t.icon}
 	d.Size = uint32(unsafe.Sizeof(d))
+	if windowsXP() {
+		// NOTIFYICONDATAW_V2_SIZE: Windows XP's shell knows neither the
+		// icon's GUIDItem nor hBalloonIcon, which follow in the Vista
+		// structure and which XP rejects as an unknown size.
+		d.Size = 936
+	}
 	if t.icon != 0 {
 		d.Flags |= nifIcon
 	}
@@ -493,6 +499,11 @@ func iconFromPNG(data []byte, size int) (uintptr, error) {
 	}
 	icon, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 1, 0x00030000, uintptr(size), uintptr(size), 0)
 	if icon == 0 {
+		// Windows XP's CreateIconFromResourceEx does not take a PNG icon:
+		// build the older DIB icon resource from the decoded image.
+		if icon = iconFromPNGImage(data, size); icon != 0 {
+			return icon, nil
+		}
 		return 0, errors.New("mygo: cannot create an icon from the image")
 	}
 	return icon, nil
@@ -549,7 +560,7 @@ func (b *Backend) showNotification(n *platform.Notification) error {
 	if n.Silent || n.Level == platform.NotificationPassive {
 		d.InfoFlags |= niifNoSound
 	}
-	if len(n.Image) > 0 && notificationIcon != nil {
+	if len(n.Image) > 0 && notificationIcon != nil && !windowsXP() {
 		if t.balloon = notificationIcon(n.Image, dpiOf(b.appHwnd)); t.balloon != 0 {
 			d.BalloonIcon = t.balloon
 			d.InfoFlags |= niifLargeIcon

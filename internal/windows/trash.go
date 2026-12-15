@@ -71,8 +71,8 @@ func initTrashSink() {
 	cb := syscall.NewCallback
 	ok := cb(func(this uintptr) uintptr { return sOK })
 	ok3 := cb(func(this, a, b, c uintptr) uintptr { return sOK })
+	ok4 := cb(func(this, a, b, c, d uintptr) uintptr { return sOK })
 	ok5 := cb(func(this, a, b, c, d, e uintptr) uintptr { return sOK })
-	ok6 := cb(func(this, a, b, c, d, e, f uintptr) uintptr { return sOK })
 	trashSinkVtbl = [19]uintptr{
 		cb(func(this, riid, out uintptr) uintptr {
 			*(*uintptr)(native(out)) = 0
@@ -88,11 +88,11 @@ func initTrashSink() {
 		ok, // StartOperations
 		cb(func(this, hr uintptr) uintptr { return sOK }), // FinishOperations
 		ok3, // PreRenameItem
-		ok5, // PostRenameItem
+		ok4, // PostRenameItem
 		cb(func(this, a, b, c, d uintptr) uintptr { return sOK }), // PreMoveItem
-		ok6, // PostMoveItem
+		ok5, // PostMoveItem
 		cb(func(this, a, b, c, d uintptr) uintptr { return sOK }), // PreCopyItem
-		ok6, // PostCopyItem
+		ok5, // PostCopyItem
 		// PreDeleteItem(flags, item)
 		cb(func(this, flags, item uintptr) uintptr {
 			if uint32(flags)&tsfDeleteRecycleIfPossible == 0 {
@@ -119,8 +119,8 @@ func initTrashSink() {
 			return sOK
 		}),
 		ok3, // PreNewItem
-		cb(func(this, a, b, c, d, e, f, g uintptr) uintptr { return sOK }), // PostNewItem
-		cb(func(this, total, done uintptr) uintptr { return sOK }),         // UpdateProgress
+		ok5, // PostNewItem
+		cb(func(this, total, done uintptr) uintptr { return sOK }), // UpdateProgress
 		ok, ok, ok, // ResetTimer, PauseTimer, ResumeTimer
 	}
 }
@@ -138,13 +138,13 @@ func (shell) TrashItemResult(path string) (string, error) {
 // it: the $R item whose $I file names path, which the shell's progress
 // sink reports as the delete's newly created item.
 func trashItem(path string) (string, error) {
+	if windowsXP() || !has(procSHCreateItemFromParsingName) {
+		return "", fmt.Errorf("mygo: recycle bin is unavailable on Windows XP")
+	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		if capacity, ok := recycleBinCapacity(path); ok && uint64(info.Size()) > capacity<<20 {
 			return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: it is larger than the recycle bin (%d MB)", path, capacity)
 		}
-	}
-	if !xpDWM {
-		return "", fmt.Errorf("mygo: recycle bin is unavailable on Windows XP")
 	}
 	trashSinkOnce.Do(initTrashSink)
 	var item uintptr

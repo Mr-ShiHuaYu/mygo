@@ -94,6 +94,7 @@ type Backend struct {
 	throttlingBefore powerThrottlingState
 	throttlingKnown  bool
 	clipboardChanged func()
+	clipboardNext    uintptr // the next viewer in XP's clipboard viewer chain
 	notifications    map[string]*notification
 
 	themeSource string
@@ -431,6 +432,21 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmClipboardUpdate:
 		if b.clipboardChanged != nil {
 			b.clipboardChanged()
+		}
+		return 0, true
+	case wmDrawClipboard:
+		if b.clipboardNext != 0 {
+			procSendMessageW.Call(b.clipboardNext, wmDrawClipboard, wp, lp)
+		}
+		if b.clipboardChanged != nil {
+			b.clipboardChanged()
+		}
+		return 0, true
+	case wmChangeCBChain:
+		if b.clipboardNext == wp {
+			b.clipboardNext = lp
+		} else if b.clipboardNext != 0 {
+			procSendMessageW.Call(b.clipboardNext, wmChangeCBChain, wp, lp)
 		}
 		return 0, true
 	case wmAppTray:

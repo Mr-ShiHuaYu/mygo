@@ -408,9 +408,7 @@ func (r *textRange) formatOf(attr int) (variant, bool) {
 		if first.VT == vtBSTR {
 			procSysFreeString.Call(uintptr(first.Val))
 		}
-		var unk uintptr
-		procUiaGetReservedMixedAttributeValue.Call(uintptr(unsafe.Pointer(&unk)))
-		return variant{VT: vtUnknown, Val: uint64(unk)}, true
+		return variant{VT: vtUnknown, Val: uint64(uiaReservedValue(procUiaGetReservedMixedAttributeValue))}, true
 	}
 	return first, firstOK
 }
@@ -424,11 +422,21 @@ func runAt(runs []platform.AccessTextRun, i int) platform.AccessTextRun {
 	return platform.AccessTextRun{}
 }
 
+// uiaReservedValue reads one of UI Automation's reserved sentinel values,
+// or 0 where UI Automation is absent (Windows XP), so a value cannot panic
+// with a missing export.
+func uiaReservedValue(proc *syscall.LazyProc) uintptr {
+	if !has(proc) {
+		return 0
+	}
+	var unk uintptr
+	proc.Call(uintptr(unsafe.Pointer(&unk)))
+	return unk
+}
+
 // notSupported returns the value of attributes the text has not.
 func notSupported() variant {
-	var unk uintptr
-	procUiaGetReservedNotSupportedValue.Call(uintptr(unsafe.Pointer(&unk)))
-	return variant{VT: vtUnknown, Val: uint64(unk)}
+	return variant{VT: vtUnknown, Val: uint64(uiaReservedValue(procUiaGetReservedNotSupportedValue))}
 }
 
 // sameVariant reports whether a value of an attribute is that of v,

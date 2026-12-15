@@ -13,7 +13,9 @@ import (
 )
 
 var (
-	procGetObjectW = gdi32.NewProc("GetObjectW")
+	procGetObjectW     = gdi32.NewProc("GetObjectW")
+	procSHGetFileInfoW = shell32.NewProc("SHGetFileInfoW")
+	procDrawIconEx     = user32.NewProc("DrawIconEx")
 
 	iidIShellItemImageFactory = guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")
 )
@@ -37,8 +39,10 @@ type dibSection struct {
 // (IShellItemImageFactory, without thumbnails), as Windows draws it for
 // size by size pixels.
 func (shell) FileIcon(path string, size int) ([]byte, error) {
-	if !xpDWM {
-		return nil, fmt.Errorf("mygo: shell item icons are unavailable on Windows XP")
+	if !has(procSHCreateItemFromParsingName) {
+		// Windows XP has no IShellItemImageFactory: SHGetFileInfoW gives
+		// the icon Explorer shows, which DrawIconEx draws at size.
+		return shellIconXP(path, size, false)
 	}
 	var factory uintptr
 	if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(path))), 0, uintptr(unsafe.Pointer(&iidIShellItemImageFactory)), uintptr(unsafe.Pointer(&factory))); failed(r) || factory == 0 {
@@ -53,6 +57,11 @@ func (shell) FileIcon(path string, size int) ([]byte, error) {
 // as FileIcon draws its icon.
 func (shell) TypeIcon(ext string, size int) ([]byte, error) {
 	path := filepath.Join(os.TempDir(), "file."+ext)
+	if !has(procSHSimpleIDListFromPath) || !has(procSHCreateItemFromIDList) {
+		// Windows XP: the icon of the extension, from a name that need
+		// not exist, through the shell's file information.
+		return shellIconXP(path, size, true)
+	}
 	pidl, _, _ := procSHSimpleIDListFromPath.Call(uintptr(unsafe.Pointer(u16(path))))
 	if pidl == 0 {
 		return nil, fmt.Errorf("mygo: no ID list for %q", path)
@@ -111,4 +120,78 @@ func imageOfDIB(hbm uintptr) (*image.NRGBA, error) {
 		}
 	}
 	return img, nil
+}
+
+// shFileInfoW is SHFILEINFOW.
+type shFileInfoW struct {
+	Icon        uintptr
+	IconIndex   int32
+	Attributes  uint32
+	DisplayName [260]uint16
+	TypeName    [80]uint16
+}
+
+// shellIconXP returns the icon Explorer shows for path, at size pixels, as
+// a PNG, through SHGetFileInfoW and DrawIconEx: the Win32 APIs Windows XP
+// has, where IShellItemImageFactory does not exist. With useAttributes the
+// path need not exist and its extension picks the icon (SHGFI_USEFILEATTRIBUTES).
+func shellIconXP(path string, size int, useAttributes bool) ([]byte, error) {
+	const (
+		shgfiIcon              = 0x100
+		shgfiSmallIcon         = 0x1
+		shgfiUseFileAttributes = 0x10
+		fileAttributeNormal    = 0x80
+		diNormal               = 0x3
+	)
+	if size <= 0 {
+		size = 32
+	}
+	flags := uintptr(shgfiIcon)
+	if useAttributes {
+		flags |= shgfiUseFileAttributes
+	} else if size <= 16 {
+		flags |= shgfiSmallIcon
+	}
+	var sfi shFileInfoW
+	r, _, err := procSHGetFileInfoW.Call(
+		uintptr(unsafe.Pointer(u16(path))),
+		uintptr(fileAttributeNormal),
+		uintptr(unsafe.Pointer(&sfi)),
+		unsafe.Sizeof(sfi),
+		flags,
+	)
+	if r == 0 || sfi.Icon == 0 {
+		return nil, fmt.Errorf("mygo: no icon for %q: %v", path, err)
+	}
+	defer procDestroyIcon.Call(sfi.Icon)
+	bmp := newBitmap(0, int32(size), int32(size))
+	if bmp == nil {
+		return nil, fmt.Errorf("mygo: cannot draw the icon of %q", path)
+	}
+	defer bmp.free()
+	if r, _, _ := procDrawIconEx.Call(bmp.dc, 0, 0, sfi.Icon, uintptr(size), uintptr(size), 0, 0, diNormal); r == 0 {
+		return nil, fmt.Errorf("mygo: cannot draw the icon of %q", path)
+	}
+	// A 32-bit icon brings its alpha; an older one has none, and
+	// DrawIconEx leaves the alpha zero where it drew its colour.
+	hasAlpha := false
+	for _, px := range bmp.px {
+		if px>>24 != 0 {
+			hasAlpha = true
+			break
+		}
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for i, px := range bmp.px {
+		a := uint8(px >> 24)
+		if !hasAlpha && px&0xFFFFFF != 0 {
+			a = 0xFF
+		}
+		img.Pix[4*i], img.Pix[4*i+1], img.Pix[4*i+2], img.Pix[4*i+3] = uint8(px>>16), uint8(px>>8), uint8(px), a
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

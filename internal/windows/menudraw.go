@@ -297,6 +297,18 @@ type nonClientMetrics struct {
 	PaddedBorderWidth                      int32
 }
 
+// ncmSize returns the cbSize SystemParametersInfoW expects for
+// NONCLIENTMETRICSW. PaddedBorderWidth arrived with Vista; Windows XP's
+// NONCLIENTMETRICS is that many bytes smaller and its SPI rejects the larger
+// structure with zero, leaving the menu font empty.
+func ncmSize() uint32 {
+	size := uint32(unsafe.Sizeof(nonClientMetrics{}))
+	if windowsXP() {
+		size -= uint32(unsafe.Sizeof(nonClientMetrics{}.PaddedBorderWidth))
+	}
+	return size
+}
+
 // menuFace returns the fonts of popup items at dpi: WinUI's text, in the
 // optical sizes it takes at their sizes (Text and Small) and at its 14
 // pixels for the labels and 12 for the shortcuts, scaled by the size of
@@ -325,11 +337,11 @@ func (b *Backend) menuFace(dpi int) menuFonts {
 		return f
 	}
 	var ncm nonClientMetrics
-	ncm.Size = uint32(unsafe.Sizeof(ncm))
+	ncm.Size = ncmSize()
 	lf := logFont{Height: -toPx(12, dpi), Weight: 400}
 	copy(lf.FaceName[:], utf16z("Segoe UI"))
 	var got uintptr
-	if xpDWM {
+	if has(procSystemParametersInfoForDpi) {
 		got, _, _ = procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi))
 	} else {
 		// Windows XP has no per-DPI variant; the classic SPI reads the menu font.
@@ -894,11 +906,11 @@ var (
 	procGetClassLongPtrW    = user32.NewProc("GetClassLongPtrW")
 	procSetClassLongPtrW    = user32.NewProc("SetClassLongPtrW")
 	// 32-bit Windows exports only the non-Ptr forms.
-	procGetClassLongW       = user32.NewProc("GetClassLongW")
-	procSetClassLongW       = user32.NewProc("SetClassLongW")
-	procCallWindowProcW     = user32.NewProc("CallWindowProcW")
-	procSaveDC              = gdi32.NewProc("SaveDC")
-	procRestoreDC           = gdi32.NewProc("RestoreDC")
+	procGetClassLongW   = user32.NewProc("GetClassLongW")
+	procSetClassLongW   = user32.NewProc("SetClassLongW")
+	procCallWindowProcW = user32.NewProc("CallWindowProcW")
+	procSaveDC          = gdi32.NewProc("SaveDC")
+	procRestoreDC       = gdi32.NewProc("RestoreDC")
 
 	// menuHookCallback and menuProcCallback are made once: callbacks are
 	// never freed.

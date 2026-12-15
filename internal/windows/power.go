@@ -51,6 +51,9 @@ type power struct{ b *Backend }
 
 func (p power) Watch() {
 	p.b.watchingPower = true
+	if !has(procWTSRegisterSessionNotification) {
+		return
+	}
 	const notifyForThisSession = 0
 	procWTSRegisterSessionNotification.Call(p.b.appHwnd, notifyForThisSession)
 }
@@ -73,15 +76,17 @@ func (b *Backend) powerMessage(m uint32, wp uintptr) {
 	}
 }
 
-// reasonContext mirrors REASON_CONTEXT with a simple reason string.
+// reasonContext mirrors REASON_CONTEXT with a simple reason string. Its
+// union is 16 bytes on 32-bit Windows and 24 on 64-bit; three pointer
+// words cover both.
 type reasonContext struct {
 	version, flags uint32
 	reason         *uint16
-	_              [2]uintptr // the rest of the union
+	_              [3]uintptr // the rest of the union
 }
 
 func (p power) KeepAwake(display bool, reason string) func() {
-	if !xpDWM {
+	if windowsXP() || !has(procPowerCreateRequest) {
 		// Power Request APIs are Vista+; Windows XP cannot keep the display awake.
 		return nil
 	}
@@ -123,6 +128,9 @@ type powerThrottlingState struct {
 // whether Windows told it.
 func throttlingPolicy() (powerThrottlingState, bool) {
 	st := powerThrottlingState{version: powerThrottlingVersion}
+	if !has(procGetProcessInformation) {
+		return st, false
+	}
 	process, err := syscall.GetCurrentProcess()
 	if err != nil {
 		return st, false
@@ -134,6 +142,9 @@ func throttlingPolicy() (powerThrottlingState, bool) {
 // setThrottlingPolicy sets the process's power throttling policy, and
 // reports whether Windows took it.
 func setThrottlingPolicy(st powerThrottlingState) bool {
+	if !has(procSetProcessInformation) {
+		return false
+	}
 	st.version = powerThrottlingVersion
 	process, err := syscall.GetCurrentProcess()
 	if err != nil {

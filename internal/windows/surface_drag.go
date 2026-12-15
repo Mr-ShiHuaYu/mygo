@@ -85,6 +85,9 @@ func initDataSource() {
 		return sOK
 	}
 	notImpl := syscall.NewCallback(func(this, a, b uintptr) uintptr { return eNotImpl })
+	// DUnadvise and EnumDAdvise take this and one argument: on 386 their
+	// stdcall callback must pop two words, not the three of notImpl.
+	notImpl1 := syscall.NewCallback(func(this, a uintptr) uintptr { return eNotImpl })
 	dragDataVtbl = [12]uintptr{
 		syscall.NewCallback(func(this, riid, out uintptr) uintptr { return query(this, riid, out, iidIDataObject) }),
 		syscall.NewCallback(func(this uintptr) uintptr { d := dragObjects[this]; d.refs++; return uintptr(d.refs) }),
@@ -217,7 +220,8 @@ func initDataSource() {
 			return sOK
 		}),
 		syscall.NewCallback(func(this, format, flags, sink, out uintptr) uintptr { return 0x80040003 }), // OLE_E_ADVISENOTSUPPORTED
-		notImpl, notImpl,
+		notImpl1, // DUnadvise(format)
+		notImpl1, // EnumDAdvise(out)
 	}
 	dragSourceVtbl = [5]uintptr{
 		syscall.NewCallback(func(this, riid, out uintptr) uintptr { return query(this, riid, out, iidIDropSource) }),

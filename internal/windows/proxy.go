@@ -322,27 +322,32 @@ func proxyOverrides() error {
 			return err
 		}
 		names := []string{filepath.Base(exe)}
-		var id uintptr
-		hr, _, _ := shell32.NewProc("GetCurrentProcessExplicitAppUserModelID").Call(uintptr(unsafe.Pointer(&id)))
-		if !failed(hr) {
-			names = append(names, takeWstr(id))
-		} else if uint32(hr) != 0x80004005 && uint32(hr) != 0x80070490 {
-			return hresultError("reading explicit app ID", hr)
-		}
-		var n uint32
-		appID := kernel32.NewProc("GetCurrentApplicationUserModelId")
-		rc, _, _ := appID.Call(uintptr(unsafe.Pointer(&n)), 0)
-		switch rc {
-		case 122:
-			buf := make([]uint16, n)
-			rc, _, _ = appID.Call(uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0])))
-			if rc != 0 {
-				return syscall.Errno(rc)
+		// The AppUserModelID APIs came with Windows 7/8: where they are
+		// missing, the process has neither kind of ID.
+		if explicit := shell32.NewProc("GetCurrentProcessExplicitAppUserModelID"); explicit.Find() == nil {
+			var id uintptr
+			hr, _, _ := explicit.Call(uintptr(unsafe.Pointer(&id)))
+			if !failed(hr) {
+				names = append(names, takeWstr(id))
+			} else if uint32(hr) != 0x80004005 && uint32(hr) != 0x80070490 {
+				return hresultError("reading explicit app ID", hr)
 			}
-			names = append(names, syscall.UTF16ToString(buf))
-		case 15703: // APPMODEL_ERROR_NO_APPLICATION
-		default:
-			return fmt.Errorf("reading packaged app ID: %d", rc)
+		}
+		if appID := kernel32.NewProc("GetCurrentApplicationUserModelId"); appID.Find() == nil {
+			var n uint32
+			rc, _, _ := appID.Call(uintptr(unsafe.Pointer(&n)), 0)
+			switch rc {
+			case 122:
+				buf := make([]uint16, n)
+				rc, _, _ = appID.Call(uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&buf[0])))
+				if rc != 0 {
+					return syscall.Errno(rc)
+				}
+				names = append(names, syscall.UTF16ToString(buf))
+			case 15703: // APPMODEL_ERROR_NO_APPLICATION
+			default:
+				return fmt.Errorf("reading packaged app ID: %d", rc)
+			}
 		}
 		return sessionproxy.CheckPolicy(names, func(machine bool, setting, name string) (bool, error) {
 			root := uintptr(hkeyCurrentUser)

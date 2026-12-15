@@ -447,8 +447,23 @@ func (s *surface) accessRoot() *uiaElement {
 	return t.root
 }
 
+// uiaAvailable reports whether UI Automation is present: its DLL
+// (uiautomationcore.dll) and the entry points the provider uses arrived
+// with Vista. Windows XP exposes accessibility through MSAA only, so the
+// window leaves WM_GETOBJECT to DefWindowProc and raises no events.
+var uiaAvailable = sync.OnceValue(func() bool {
+	return has(procUiaReturnRawElementProvider) &&
+		has(procUiaClientsAreListening) &&
+		has(procUiaRaiseAutomationEvent) &&
+		has(procUiaRaiseStructureChangedEvent) &&
+		has(procUiaRaiseAutomationPropertyChangedEvent)
+})
+
 // getObject answers WM_GETOBJECT for UI Automation.
 func (s *surface) getObject(wp, lp uintptr) (uintptr, bool) {
+	if !uiaAvailable() {
+		return 0, false
+	}
 	// UI Automation asks for the root (UiaRootObjectId), and, with object
 	// IDs from 0 up, for the elements whose events its clients receive:
 	// UiaReturnRawElementProvider answers both, and OBJID_CLIENT with the
@@ -477,7 +492,9 @@ func (s *surface) destroyAccess() {
 		return
 	}
 	s.access = nil
-	procUiaReturnRawElementProvider.Call(s.hwnd, 0, 0, 0)
+	if uiaAvailable() {
+		procUiaReturnRawElementProvider.Call(s.hwnd, 0, 0, 0)
+	}
 	for _, e := range t.order {
 		e.disconnect()
 	}
@@ -559,6 +576,9 @@ func clearSlice[T any](s []T) []T {
 // listening reports whether clients of UI Automation listen for its
 // events; tests replace it.
 var listening = func() bool {
+	if !uiaAvailable() {
+		return false
+	}
 	r, _, _ := procUiaClientsAreListening.Call()
 	return r != 0
 }
@@ -713,6 +733,9 @@ func (t *uiaTree) sameShape(tree *platform.AccessTree) bool {
 // told raises the events of the focus moving and of what the tree
 // announces, once the elements took its nodes.
 func (t *uiaTree) told(tree *platform.AccessTree, notify bool) {
+	if !uiaAvailable() {
+		return
+	}
 	if tree.Focus != t.focus {
 		t.focus = tree.Focus
 		if e := t.nodes[t.focus]; e != nil && notify {
@@ -737,6 +760,9 @@ func (t *uiaTree) told(tree *platform.AccessTree, notify bool) {
 // notifyChanges tells UI Automation's clients how an element changed since
 // the last tree.
 func (e *uiaElement) notifyChanges(prev platform.AccessNode) {
+	if !uiaAvailable() {
+		return
+	}
 	n, t := e.n, e.tree
 	// The values go in the tree's memory, which the provider's methods
 	// UI Automation calls meanwhile cannot move, as they could a local's
@@ -970,8 +996,11 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_HostRawElementProvider
 			e := uiaOf(this)
 			if e.root && !e.dead {
-				r, _, _ := procUiaHostProviderFromHwnd.Call(e.tree.s.hwnd, p)
-				return r
+				if has(procUiaHostProviderFromHwnd) {
+					r, _, _ := procUiaHostProviderFromHwnd.Call(e.tree.s.hwnd, p)
+					return r
+				}
+				return out(p, nil, 0)
 			}
 			if !e.dead && e.onPage() {
 				if hr, ok := e.pageCall(uiaGetHostRawElementProvider, p); ok {

@@ -140,8 +140,20 @@ var smtc struct {
 	failed              bool
 }
 
+// winrtAvailable reports whether the Windows Runtime APIs the media
+// controls need are present: combase.dll arrived with Windows 8. Windows XP
+// has neither, and its LazyProcs would panic if called.
+func winrtAvailable() bool {
+	w := winrt()
+	return has(w.getActivationFactory) && has(w.activateInstance) &&
+		has(w.createString) && has(w.deleteString)
+}
+
 // hstring returns a new HSTRING of s, which the caller deletes.
 func hstring(s string) uintptr {
+	if !winrtAvailable() {
+		return 0
+	}
 	u := utf16Units(s)
 	if len(u) == 0 {
 		return 0
@@ -169,6 +181,9 @@ func withHString(s string, call func(h uintptr)) {
 // activationFactory returns the activation factory of a Windows Runtime
 // class as iid, or 0.
 func activationFactory(class string, iid *GUID) uintptr {
+	if !winrtAvailable() {
+		return 0
+	}
 	var f uintptr
 	withHString(class, func(h uintptr) {
 		if r, _, _ := winrt().getActivationFactory.Call(h, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&f))); failed(r) {
@@ -181,6 +196,9 @@ func activationFactory(class string, iid *GUID) uintptr {
 // activate creates an instance of a Windows Runtime class, as its
 // IInspectable, or 0.
 func activate(class string) uintptr {
+	if !winrtAvailable() {
+		return 0
+	}
 	var obj uintptr
 	withHString(class, func(h uintptr) {
 		if r, _, _ := winrt().activateInstance.Call(h, uintptr(unsafe.Pointer(&obj))); failed(r) {
@@ -234,6 +252,9 @@ func (b *Backend) mediaControls() uintptr {
 		return smtc.controls
 	}
 	smtc.failed = true
+	if !winrtAvailable() {
+		return 0
+	}
 	w := winrt()
 	interop := activationFactory("Windows.Media.SystemMediaTransportControls", &w.iidInterop)
 	if interop == 0 {

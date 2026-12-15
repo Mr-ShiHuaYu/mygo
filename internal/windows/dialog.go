@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -78,7 +79,21 @@ func ownerOf(pw platform.Window) uintptr {
 func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOptions, cb func([]string, error)) {
 	dlg := createFileDialog(&clsidFileOpenDialog, &iidIFileOpenDialog)
 	if dlg == 0 {
-		cb(nil, platform.ErrUnsupported)
+		// Windows XP and earlier have no IFileDialog: use the classic
+		// common dialogs (comdlg32 / shell32) instead of giving up.
+		if o.OpenDirectories {
+			if dir, ok := legacyFolderDialog(ownerOf(parent), o); ok {
+				cb([]string{dir}, nil)
+			} else {
+				cb(nil, nil)
+			}
+			return
+		}
+		if paths, ok := legacyOpenDialog(ownerOf(parent), o); ok {
+			cb(paths, nil)
+		} else {
+			cb(nil, nil)
+		}
 		return
 	}
 	defer release(dlg)
@@ -168,8 +183,16 @@ var (
 )
 
 func initFolderCheck() {
-	ok := syscall.NewCallback(func(this, a, b uintptr) uintptr { return sOK })
-	notImpl := syscall.NewCallback(func(this, a, b, c uintptr) uintptr { return eNotImpl })
+	// One callback per argument count: on 386 COM calls these through
+	// stdcall, where the callback must pop exactly the arguments pushed.
+	// Each method below includes its this pointer: OnFolderChange,
+	// OnSelectionChange and OnTypeChange take this and the dialog (two
+	// arguments); OnFolderChanging takes this, the dialog and the folder
+	// (three). Sharing one callback of the wrong arity leaves words on
+	// the stack and crashes the process as the folder picker opens.
+	ok2 := syscall.NewCallback(func(this, a uintptr) uintptr { return sOK })
+	ok3 := syscall.NewCallback(func(this, a, b uintptr) uintptr { return sOK })
+	notImpl4 := syscall.NewCallback(func(this, a, b, c uintptr) uintptr { return eNotImpl })
 	folderCheckVtbl = [10]uintptr{
 		syscall.NewCallback(func(this, riid, out uintptr) uintptr {
 			if iid := *(*GUID)(native(riid)); iid != iidIUnknown && iid != iidIFileDialogEvents {
@@ -194,12 +217,12 @@ func initFolderCheck() {
 		}),
 		// OnFileOk(dialog)
 		syscall.NewCallback(func(this, dlg uintptr) uintptr { return folderChecks[this].fileOk(dlg) }),
-		ok,      // OnFolderChanging(dialog, folder)
-		ok,      // OnFolderChange(dialog)
-		ok,      // OnSelectionChange(dialog)
-		notImpl, // OnShareViolation(dialog, item, response): the default response
-		ok,      // OnTypeChange(dialog)
-		notImpl, // OnOverwrite(dialog, item, response): the default response
+		ok3,      // OnFolderChanging(dialog, folder)
+		ok2,      // OnFolderChange(dialog)
+		ok2,      // OnSelectionChange(dialog)
+		notImpl4, // OnShareViolation(dialog, item, response): the default response
+		ok2,      // OnTypeChange(dialog)
+		notImpl4, // OnOverwrite(dialog, item, response): the default response
 	}
 }
 
@@ -276,7 +299,12 @@ func fileSystemPaths(paths []string) []string {
 func (d dialogs) ShowSaveDialog(parent platform.Window, o *platform.SaveDialogOptions, cb func(string, error)) {
 	dlg := createFileDialog(&clsidFileSaveDialog, &iidIFileSaveDialog)
 	if dlg == 0 {
-		cb("", platform.ErrUnsupported)
+		// Windows XP and earlier: classic comdlg32 save dialog.
+		if path, ok := legacySaveDialog(ownerOf(parent), o); ok {
+			cb(path, nil)
+		} else {
+			cb("", nil)
+		}
 		return
 	}
 	defer release(dlg)
@@ -333,10 +361,12 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 			dir, name = filepath.Dir(defaultPath), filepath.Base(defaultPath)
 		}
 		var folder uintptr
-		if xpDWM { if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(dir))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); !failed(r) && folder != 0 {
-			comCall(dlg, fdSetFolder, folder)
-			release(folder)
-		} }
+		if has(procSHCreateItemFromParsingName) {
+			if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(dir))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); !failed(r) && folder != 0 {
+				comCall(dlg, fdSetFolder, folder)
+				release(folder)
+			}
+		}
 		if name != "" {
 			comCall(dlg, fdSetFileName, uintptr(unsafe.Pointer(u16(name))))
 		}
@@ -433,13 +463,23 @@ func (b *Backend) messageBox(owner uintptr, o *platform.MessageBoxOptions) platf
 	}
 
 	// TASKDIALOG_BUTTON and TASKDIALOGCONFIG are packed (pshpack1.h), so
-	// they are laid out by hand: pointers are not 8-byte aligned.
-	btns := make([]byte, 12*len(buttons))
+	// they are laid out by hand. Pointers are as wide as the process, not
+	// always 8 bytes: the 386 build runs this code too, where the struct
+	// is 96 bytes and each button 8 bytes (on 64-bit, 160 and 12).
+	le := binary.LittleEndian
+	ptrSize := int(unsafe.Sizeof(uintptr(0)))
+	btnSize := 4 + ptrSize
+	btns := make([]byte, btnSize*len(buttons))
 	for i, label := range buttons {
 		s := u16(label)
 		strs = append(strs, s)
-		binary.LittleEndian.PutUint32(btns[12*i:], uint32(firstButtonID+i))
-		binary.LittleEndian.PutUint64(btns[12*i+4:], uint64(uintptr(unsafe.Pointer(s))))
+		le.PutUint32(btns[btnSize*i:], uint32(firstButtonID+i))
+		b := btns[btnSize*i+4:]
+		if ptrSize == 8 {
+			le.PutUint64(b, uint64(uintptr(unsafe.Pointer(s))))
+		} else {
+			le.PutUint32(b, uint32(uintptr(unsafe.Pointer(s))))
+		}
 	}
 	var verification *uint16
 	if o.CheckboxLabel != "" {
@@ -452,24 +492,54 @@ func (b *Backend) messageBox(owner uintptr, o *platform.MessageBoxOptions) platf
 	if o.CheckboxChecked {
 		flags |= tdfVerificationFlagChecked
 	}
-	cfg := make([]byte, 160)
-	le := binary.LittleEndian
-	le.PutUint32(cfg[0:], 160)                                       // cbSize
-	le.PutUint64(cfg[4:], uint64(owner))                             // hwndParent
-	le.PutUint64(cfg[12:], uint64(instance()))                       // hInstance
-	le.PutUint32(cfg[20:], flags)                                    // dwFlags
-	le.PutUint32(cfg[24:], 0)                                        // dwCommonButtons
-	le.PutUint64(cfg[28:], uint64(uintptr(unsafe.Pointer(strs[0])))) // pszWindowTitle
-	le.PutUint64(cfg[36:], uint64(icon))                             // pszMainIcon
-	le.PutUint64(cfg[44:], uint64(uintptr(unsafe.Pointer(strs[1])))) // pszMainInstruction
-	if detail != "" {
-		le.PutUint64(cfg[52:], uint64(uintptr(unsafe.Pointer(strs[2])))) // pszContent
+	const intFields, ptrFields = 8, 16 // TASKDIALOGCONFIG's UINTs and pointers
+	cfgSize := intFields*4 + ptrFields*ptrSize
+	cfg := make([]byte, cfgSize)
+	off := 0
+	put32 := func(v uint32) { le.PutUint32(cfg[off:], v); off += 4 }
+	putPtr := func(v uintptr) {
+		if ptrSize == 8 {
+			le.PutUint64(cfg[off:], uint64(v))
+			off += 8
+		} else {
+			le.PutUint32(cfg[off:], uint32(v))
+			off += 4
+		}
 	}
-	le.PutUint32(cfg[60:], uint32(len(buttons)))                      // cButtons
-	le.PutUint64(cfg[64:], uint64(uintptr(unsafe.Pointer(&btns[0])))) // pButtons
-	le.PutUint32(cfg[72:], uint32(firstButtonID+o.DefaultID))         // nDefaultButton
-	if verification != nil {
-		le.PutUint64(cfg[92:], uint64(uintptr(unsafe.Pointer(verification)))) // pszVerificationText
+	put32(uint32(cfgSize))                   // cbSize
+	putPtr(owner)                            // hwndParent
+	putPtr(instance())                       // hInstance
+	put32(flags)                             // dwFlags
+	put32(0)                                 // dwCommonButtons
+	putPtr(uintptr(unsafe.Pointer(strs[0]))) // pszWindowTitle
+	putPtr(icon)                             // pszMainIcon
+	putPtr(uintptr(unsafe.Pointer(strs[1]))) // pszMainInstruction
+	if detail != "" {                        // pszContent
+		putPtr(uintptr(unsafe.Pointer(strs[2])))
+	} else {
+		putPtr(0)
+	}
+	put32(uint32(len(buttons)))                // cButtons
+	putPtr(uintptr(unsafe.Pointer(&btns[0])))  // pButtons
+	put32(uint32(firstButtonID + o.DefaultID)) // nDefaultButton
+	put32(0)                                   // cRadioButtons
+	putPtr(0)                                  // pRadioButtons
+	put32(0)                                   // nDefaultRadioButton
+	if verification != nil {                   // pszVerificationText
+		putPtr(uintptr(unsafe.Pointer(verification)))
+	} else {
+		putPtr(0)
+	}
+	putPtr(0) // pszExpandedInformation
+	putPtr(0) // pszExpandedControlText
+	putPtr(0) // pszCollapsedControlText
+	putPtr(0) // pszFooterIcon
+	putPtr(0) // pszFooter
+	putPtr(0) // pfCallback
+	putPtr(0) // lpCallbackData
+	put32(0)  // cxWidth
+	if off != cfgSize {
+		panic("mygo: TASKDIALOGCONFIG layout mismatch")
 	}
 
 	var pressed, radio int32
@@ -494,6 +564,310 @@ func (b *Backend) messageBox(owner uintptr, o *platform.MessageBoxOptions) platf
 func taskDialogIndirect(cfg, pressed, radio, checked uintptr) uintptr {
 	r, _, _ := syscall.SyscallN(taskDialogProc, cfg, pressed, radio, checked)
 	return r
+}
+
+var (
+	comdlg32                   = systemDLL("comdlg32.dll")
+	legacyGetOpenFileNameW     = comdlg32.NewProc("GetOpenFileNameW")
+	legacyGetSaveFileNameW     = comdlg32.NewProc("GetSaveFileNameW")
+	legacySHBrowseForFolderW   = shell32.NewProc("SHBrowseForFolderW")
+	legacySHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
+)
+
+// Windows common dialog flags (commdlg.h).
+const (
+	ofnReadOnly         = 0x00000001
+	ofnOverwritePrompt  = 0x00000002
+	ofnNoChangeDir      = 0x00000008
+	ofnHideReadOnly     = 0x00000004
+	ofnAllowMultiSelect = 0x00000200
+	ofnPathMustExist    = 0x00000800
+	ofnFileMustExist    = 0x00001000
+	ofnExplorer         = 0x00080000
+
+	bifReturnOnlyFSDirs = 0x00000001
+	bifEditBox          = 0x00000010
+	bifNewDialogStyle   = 0x00000040
+	bffmInitialized     = 1
+	bffmSetSelectionW   = 0x0400 + 103
+)
+
+// openFileNameW is OPENFILENAMEW (commdlg.h). Its size and pointer width
+// follow the process: 88 bytes on 386, 152 bytes on 64-bit. The layout below
+// lets Go's alignment produce both.
+type openFileNameW struct {
+	lStructSize       uint32
+	hwndOwner         uintptr
+	hInstance         uintptr
+	lpstrFilter       *uint16
+	lpstrCustomFilter *uint16
+	nMaxCustFilter    uint32
+	nFilterIndex      uint32
+	lpstrFile         *uint16
+	nMaxFile          uint32
+	lpstrFileTitle    *uint16
+	nMaxFileTitle     uint32
+	lpstrInitialDir   *uint16
+	lpstrTitle        *uint16
+	flags             uint32
+	nFileOffset       uint16
+	nFileExtension    uint16
+	lpstrDefExt       *uint16
+	lCustData         uintptr
+	lpfnHook          uintptr
+	lpTemplateName    *uint16
+	pvReserved        uintptr
+	dwReserved        uint32
+	flagsEx           uint32
+}
+
+// openFileNameSize returns the cbSize of the OPENFILENAMEW Windows expects.
+// The structure grew with pvReserved, dwReserved and flagsEx in Vista;
+// Windows XP's OPENFILENAMEW ends after lpTemplateName, 12 bytes shorter on
+// 32-bit and 16 on 64-bit.
+func openFileNameSize() uint32 {
+	size := uint32(unsafe.Sizeof(openFileNameW{}))
+	if windowsXP() {
+		size -= uint32(unsafe.Sizeof(uintptr(0))) + 8
+	}
+	return size
+}
+
+// browseInfoW is BROWSEINFOW (shlobj.h).
+type browseInfoW struct {
+	hwndOwner      uintptr
+	pidlRoot       uintptr
+	pszDisplayName *uint16
+	lpszTitle      *uint16
+	ulFlags        uint32
+	lpfn           uintptr
+	lParam         uintptr
+	iImage         int32
+}
+
+// legacyFilterSpec builds the double-NUL terminated filter string of the
+// classic common dialogs and returns the default extension of the first
+// filter.
+func legacyFilterSpec(filters []platform.FileFilter) (spec []uint16, defExt string) {
+	add := func(name string, patterns []string) {
+		spec = append(spec, utf16.Encode([]rune(name))...)
+		spec = append(spec, 0)
+		spec = append(spec, utf16.Encode([]rune(strings.Join(patterns, ";")))...)
+		spec = append(spec, 0)
+	}
+	for _, f := range filters {
+		var patterns []string
+		for _, e := range f.Extensions {
+			if e == "*" {
+				patterns = append(patterns, "*.*")
+			} else {
+				patterns = append(patterns, "*."+strings.TrimPrefix(e, "."))
+			}
+		}
+		if defExt == "" {
+			for _, e := range f.Extensions {
+				if e != "*" {
+					defExt = strings.TrimPrefix(e, ".")
+					break
+				}
+			}
+		}
+		if len(patterns) > 0 {
+			add(f.Name, patterns)
+		}
+	}
+	if len(spec) == 0 {
+		add("所有文件", []string{"*.*"})
+	}
+	spec = append(spec, 0)
+	return spec, defExt
+}
+
+// legacyOpenDialog shows GetOpenFileNameW, the open dialog of Windows XP
+// and earlier. It returns nil, false when canceled.
+func legacyOpenDialog(owner uintptr, o *platform.OpenDialogOptions) ([]string, bool) {
+	spec, _ := legacyFilterSpec(o.Filters)
+	buf := make([]uint16, 32768)
+	var initialDir []uint16
+	if o.DefaultPath != "" {
+		if st, err := os.Stat(o.DefaultPath); err == nil && st.IsDir() {
+			initialDir = utf16z(o.DefaultPath)
+		} else {
+			if dir := filepath.Dir(o.DefaultPath); dir != "." && dir != "" {
+				initialDir = utf16z(dir)
+			}
+			if name := filepath.Base(o.DefaultPath); name != "." && name != string(filepath.Separator) && name != "" {
+				copy(buf, utf16.Encode([]rune(name)))
+			}
+		}
+	}
+	title := utf16z(o.Title)
+	ofn := openFileNameW{
+		lStructSize: openFileNameSize(),
+		hwndOwner:   owner,
+		hInstance:   instance(),
+		lpstrFilter: &spec[0],
+		lpstrFile:   &buf[0],
+		nMaxFile:    uint32(len(buf)),
+		flags: ofnPathMustExist | ofnFileMustExist | ofnNoChangeDir |
+			ofnHideReadOnly | ofnExplorer,
+	}
+	if o.Multiple {
+		ofn.flags |= ofnAllowMultiSelect
+	}
+	if title[0] != 0 {
+		ofn.lpstrTitle = &title[0]
+	}
+	if len(initialDir) > 0 {
+		ofn.lpstrInitialDir = &initialDir[0]
+	}
+	r, _, _ := legacyGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	runtime.KeepAlive(spec)
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(initialDir)
+	runtime.KeepAlive(title)
+	runtime.KeepAlive(&ofn)
+	if r == 0 {
+		return nil, false
+	}
+	return parseLegacyOpenPaths(buf), true
+}
+
+// parseLegacyOpenPaths reads the OPENFILENAME buffer: one full path for a
+// single selection, or the directory followed by file names for several.
+func parseLegacyOpenPaths(buf []uint16) []string {
+	var parts []string
+	for i := 0; i < len(buf); {
+		start := i
+		for i < len(buf) && buf[i] != 0 {
+			i++
+		}
+		if i == start {
+			break
+		}
+		parts = append(parts, syscall.UTF16ToString(buf[start:i]))
+		i++
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	if len(parts) == 1 {
+		return parts
+	}
+	dir := parts[0]
+	out := make([]string, 0, len(parts)-1)
+	for _, name := range parts[1:] {
+		out = append(out, filepath.Join(dir, name))
+	}
+	return out
+}
+
+// legacySaveDialog shows GetSaveFileNameW, the save dialog of Windows XP
+// and earlier. It returns "", false when canceled.
+func legacySaveDialog(owner uintptr, o *platform.SaveDialogOptions) (string, bool) {
+	spec, defExt := legacyFilterSpec(o.Filters)
+	buf := make([]uint16, 32768)
+	var initialDir []uint16
+	if o.DefaultPath != "" {
+		if st, err := os.Stat(o.DefaultPath); err == nil && st.IsDir() {
+			initialDir = utf16z(o.DefaultPath)
+		} else {
+			if dir := filepath.Dir(o.DefaultPath); dir != "." && dir != "" {
+				initialDir = utf16z(dir)
+			}
+			if name := filepath.Base(o.DefaultPath); name != "." && name != string(filepath.Separator) && name != "" {
+				copy(buf, utf16.Encode([]rune(name)))
+			}
+		}
+	}
+	title := utf16z(o.Title)
+	var defExtW []uint16
+	if defExt != "" {
+		defExtW = utf16z(defExt)
+	}
+	ofn := openFileNameW{
+		lStructSize: openFileNameSize(),
+		hwndOwner:   owner,
+		hInstance:   instance(),
+		lpstrFilter: &spec[0],
+		lpstrFile:   &buf[0],
+		nMaxFile:    uint32(len(buf)),
+		flags: ofnPathMustExist | ofnOverwritePrompt | ofnNoChangeDir |
+			ofnHideReadOnly | ofnExplorer,
+	}
+	if title[0] != 0 {
+		ofn.lpstrTitle = &title[0]
+	}
+	if len(initialDir) > 0 {
+		ofn.lpstrInitialDir = &initialDir[0]
+	}
+	if len(defExtW) > 0 {
+		ofn.lpstrDefExt = &defExtW[0]
+	}
+	r, _, _ := legacyGetSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	runtime.KeepAlive(spec)
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(initialDir)
+	runtime.KeepAlive(title)
+	runtime.KeepAlive(defExtW)
+	runtime.KeepAlive(&ofn)
+	if r == 0 {
+		return "", false
+	}
+	return syscall.UTF16ToString(buf), true
+}
+
+var (
+	browseCallbackOnce sync.Once
+	browseCallbackProc uintptr
+)
+
+// legacyFolderDialog shows SHBrowseForFolderW, the folder picker of Windows
+// XP and earlier. It returns "", false when canceled.
+func legacyFolderDialog(owner uintptr, o *platform.OpenDialogOptions) (string, bool) {
+	browseCallbackOnce.Do(func() {
+		browseCallbackProc = syscall.NewCallback(func(hwnd, msg, lparam, lpdata uintptr) uintptr {
+			if msg == bffmInitialized && lpdata != 0 {
+				procSendMessageW.Call(hwnd, uintptr(bffmSetSelectionW), 1, lpdata)
+			}
+			return 0
+		})
+	})
+	display := make([]uint16, 260)
+	title := utf16z(o.Title)
+	info := browseInfoW{
+		hwndOwner:      owner,
+		pszDisplayName: &display[0],
+		ulFlags:        bifReturnOnlyFSDirs | bifEditBox | bifNewDialogStyle,
+		lpfn:           browseCallbackProc,
+	}
+	if title[0] != 0 {
+		info.lpszTitle = &title[0]
+	}
+	var initialDir []uint16
+	if o.DefaultPath != "" {
+		dir := o.DefaultPath
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			dir = filepath.Dir(dir)
+		}
+		if dir != "" && dir != "." {
+			initialDir = utf16z(dir)
+			info.lParam = uintptr(unsafe.Pointer(&initialDir[0]))
+		}
+	}
+	pidl, _, _ := legacySHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&info)))
+	runtime.KeepAlive(display)
+	runtime.KeepAlive(title)
+	runtime.KeepAlive(initialDir)
+	runtime.KeepAlive(&info)
+	if pidl == 0 {
+		return "", false
+	}
+	defer procCoTaskMemFree.Call(pidl)
+	if r, _, _ := legacySHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&display[0]))); r == 0 {
+		return "", false
+	}
+	return syscall.UTF16ToString(display), true
 }
 
 func legacyMessageBox(owner uintptr, o *platform.MessageBoxOptions, buttons []string) platform.MessageBoxResult {

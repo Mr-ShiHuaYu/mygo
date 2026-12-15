@@ -638,14 +638,20 @@ func (w *window) outerSize(width, height int32, dpi int) (int32, int32) {
 func (w *window) addFrame(r *rect, menu uintptr, dpi int) {
 	style, ex := windowLong(w.hwnd, gwlStyle), windowLong(w.hwnd, gwlExStyle)
 	captionless := w.captionless()
-	if captionless && (style&wsThickFrame == 0 || !w.sideBorders()) || !has(procAdjustWindowRectExForDpi) {
+	if captionless && (style&wsThickFrame == 0 || !w.sideBorders()) {
 		return
 	}
 	top := r.Top
 	if captionless {
 		menu = 0
 	}
-	procAdjustWindowRectExForDpi.Call(uintptr(unsafe.Pointer(r)), style, menu, ex, uintptr(dpi))
+	if has(procAdjustWindowRectExForDpi) {
+		procAdjustWindowRectExForDpi.Call(uintptr(unsafe.Pointer(r)), style, menu, ex, uintptr(dpi))
+	} else {
+		// Windows XP and 7 have no per-DPI variant; the classic call
+		// computes the frame at the system DPI, the only one there.
+		procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(r)), style, menu, ex)
+	}
 	if captionless {
 		r.Top = top
 		if w.hiddenTitleBar {

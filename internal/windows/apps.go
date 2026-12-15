@@ -60,6 +60,11 @@ func withCOM(fn func() error) error {
 }
 
 func enumerateApplications(executable string) ([]platform.Application, platform.Application, error) {
+	if !has(procSHGetKnownFolderItem) {
+		// SHGetKnownFolderItem and the Applications folder arrived with
+		// Vista; Windows XP has no such folder to list.
+		return nil, platform.Application{}, platform.Unsupported("mygo: the Applications folder is unavailable on Windows XP")
+	}
 	var folder uintptr
 	if r, _, _ := procSHGetKnownFolderItem.Call(uintptr(unsafe.Pointer(&folderIDAppsFolder)), 0, 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); failed(r) {
 		return nil, platform.Application{}, hresultError("SHGetKnownFolderItem(AppsFolder)", r)

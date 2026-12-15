@@ -345,7 +345,7 @@ func TestMenuAccelFace(t *testing.T) {
 		t.Skip("Segoe UI Variable Small is not installed")
 	}
 	var ncm nonClientMetrics
-	ncm.Size = uint32(unsafe.Sizeof(ncm))
+	ncm.Size = ncmSize()
 	procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi))
 	lf := ncm.MenuFont
 	lf.Height = int32(math.Round(float64(lf.Height) * menuAccelSize / 12))
