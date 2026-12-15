@@ -379,6 +379,7 @@ func (st *State) SetSelections(sels ...Selection) {
 		out[i] = st.ed.newSel(max(0, min(s.Anchor, n)), max(0, min(s.Head, n)))
 	}
 	st.ed.setSels(out, revealFit)
+	st.ed.update()
 }
 
 // Select selects the text from start to end, a caret alone at end when
@@ -427,13 +428,18 @@ func (st *State) MarkedRange() (start, end int, ok bool) {
 func (st *State) Insert(text string) {
 	st.ensure()
 	st.ed.retry(func() bool { st.ed.paste(text, false); return true })
+	st.ed.update()
 }
 
 // Run runs a command as its key would, and reports whether it did
 // something.
 func (st *State) Run(cmd Command) bool {
 	st.ensure()
-	return st.ed.retry(func() bool { return st.ed.run(cmd) })
+	ok := st.ed.retry(func() bool { return st.ed.run(cmd) })
+	if ok {
+		st.ed.update()
+	}
+	return ok
 }
 
 // GoTo puts the caret at a line and column, from 0, and scrolls it to
@@ -444,6 +450,7 @@ func (st *State) GoTo(p Pos) {
 	off := offsetOf(st.ed.view.text, p)
 	st.ed.setSels([]sel{st.ed.newSel(off, off)}, revealCenter)
 	st.ed.askRevealNow(off)
+	st.ed.update()
 }
 
 // ScrollTo scrolls a line to the top of the editor. The position asked
@@ -667,6 +674,7 @@ func (st *State) Find(query string) {
 	f := &st.ed.find
 	f.open, f.query, f.stale = true, query, true
 	f.step(&st.ed, 1)
+	st.ed.update()
 }
 
 // FindQuery returns the editor's current find query and options.
@@ -695,6 +703,7 @@ func (st *State) Fold(line int) {
 	st.ensure()
 	if !st.ed.isFolded(line) {
 		st.ed.toggleFoldLine(line)
+		st.ed.update()
 	}
 }
 
@@ -722,6 +731,7 @@ func (st *State) FoldImports() {
 		}
 		if !ed.isFolded(line) {
 			ed.toggleFoldLine(line)
+			ed.update()
 		}
 		return
 	}
@@ -912,7 +922,7 @@ func (st *State) ensure() {
 		if ed.unwatch != nil && ed.view.buf != st.Buffer {
 			// Another buffer: the editor follows its edits now.
 			ed.unwatch()
-			ed.unwatch = st.Buffer.watch(ed.watchBuffer)
+			ed.unwatch = st.Buffer.watch(ed.watchBuffer(ed.c))
 		}
 		ed.init(st.Buffer, st.options(), t)
 	} else if ed.opts != nil {

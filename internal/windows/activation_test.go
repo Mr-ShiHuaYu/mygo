@@ -140,6 +140,8 @@ func TestSurfaceEatActivationRelease(t *testing.T) {
 }
 
 func TestSyncWebViewEnabled(t *testing.T) {
+	runtime.LockOSThread() // the windows' messages go to the thread that made them
+	defer runtime.UnlockOSThread()
 	if !webViewBuilt {
 		// Windows XP has no WebView2 at all, so there is no child of one
 		// to disable while the window is inactive.
@@ -149,7 +151,7 @@ func TestSyncWebViewEnabled(t *testing.T) {
 	b := &Backend{
 		windows:      map[uintptr]*window{},
 		captions:     map[uintptr]*captionBar{},
-		topEdges:     map[uintptr]*window{},
+		edges:        map[uintptr]*window{},
 		surfaces:     map[uintptr]*surface{},
 		captionFonts: map[int]captionFont{},
 	}

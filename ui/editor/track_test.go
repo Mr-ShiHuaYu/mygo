@@ -220,3 +220,108 @@ func TestBindingsFollowScrollAndViewport(t *testing.T) {
 		t.Fatalf("scroll tracking reported owned writes: %v", w)
 	}
 }
+
+// Programmatic selection and edit methods on State (GoTo, SetSelections,
+// Select, Insert, Run) notify bindings following the editor, just as user
+// input does.
+func TestBindingsFollowProgrammaticStateChanges(t *testing.T) {
+	st := &State{Buffer: NewBuffer("one\ntwo\nthree\n")}
+	tt := ui.NewTester(func() {
+		ui.Column().Style(fillStyle).Children(func() {
+			View(st).Style(style.Width(style.Fill), style.Grow(1))
+			ui.Text(func() string {
+				p := st.CursorPos()
+				s := st.Selection()
+				return fmt.Sprintf("v%d Ln %d Col %d sel %d-%d %q",
+					st.Version(), p.Line+1, p.Col+1, s.Anchor, s.Head, st.SelectedText())
+			})
+		})
+	}, 500, 300)
+	v0 := st.Buffer.Version()
+	if want := fmt.Sprintf("v%d Ln 1 Col 1 sel 0-0 %q", v0, ""); !tt.HasText(want) {
+		t.Fatalf("initial status shows %q, want %q", tt.Texts(), want)
+	}
+
+	st.GoTo(Pos{Line: 2, Col: 3})
+	tt.Frame()
+	if want := fmt.Sprintf("v%d Ln 3 Col 4 sel 11-11 %q", v0, ""); !tt.HasText(want) {
+		t.Fatalf("after GoTo, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	st.Select(4, 7)
+	tt.Frame()
+	if want := fmt.Sprintf("v%d Ln 2 Col 4 sel 4-7 %q", v0, "two"); !tt.HasText(want) {
+		t.Fatalf("after Select, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	st.SetSelections(Selection{Anchor: 0, Head: 3})
+	tt.Frame()
+	if want := fmt.Sprintf("v%d Ln 1 Col 4 sel 0-3 %q", v0, "one"); !tt.HasText(want) {
+		t.Fatalf("after SetSelections, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	if !st.Run(MoveDown) {
+		t.Fatal("Run(MoveDown) returned false")
+	}
+	tt.Frame()
+	if want := fmt.Sprintf("v%d Ln 2 Col 4 sel 7-7 %q", v0, ""); !tt.HasText(want) {
+		t.Fatalf("after Run(MoveDown), status shows %q, want %q", tt.Texts(), want)
+	}
+
+	st.Insert("!")
+	tt.Frame()
+	v1 := st.Buffer.Version()
+	if v1 == v0 {
+		t.Fatal("Insert did not advance buffer version")
+	}
+	if want := fmt.Sprintf("v%d Ln 2 Col 5 sel 8-8 %q", v1, ""); !tt.HasText(want) {
+		t.Fatalf("after Insert, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("programmatic state changes reported owned writes: %v", w)
+	}
+}
+
+// Find selects its match, and a fold moves the caret out of the lines it
+// hides: bindings following the selection see both.
+func TestBindingsFollowFindAndFold(t *testing.T) {
+	st := &State{Buffer: NewBuffer("import (\n\t\"a\"\n\t\"b\"\n)\nfunc a() {\n\tx := 1\n}\none two\n")}
+	st.Buffer.SetLanguage(LanguageNamed("go"))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(fillStyle).Children(func() {
+			View(st).Style(style.Width(style.Fill), style.Grow(1))
+			ui.Text(func() string {
+				s := st.Selection()
+				return fmt.Sprintf("sel %d-%d", s.Anchor, s.Head)
+			})
+		})
+	}, 500, 300)
+
+	st.Find("two")
+	tt.Frame()
+	if want := "sel 46-49"; !tt.HasText(want) {
+		t.Fatalf("after Find, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	// The caret in the body goes to the end of the line folding it.
+	st.GoTo(Pos{Line: 5, Col: 2})
+	tt.Frame()
+	st.Fold(4)
+	tt.Frame()
+	if want := "sel 31-31"; !tt.HasText(want) {
+		t.Fatalf("after Fold, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	st.GoTo(Pos{Line: 1, Col: 2})
+	tt.Frame()
+	st.FoldImports()
+	tt.Frame()
+	if want := "sel 8-8"; !tt.HasText(want) {
+		t.Fatalf("after FoldImports, status shows %q, want %q", tt.Texts(), want)
+	}
+
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("find and fold reported owned writes: %v", w)
+	}
+}

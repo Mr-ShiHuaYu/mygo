@@ -363,7 +363,6 @@ func TestUntarStaysInside(t *testing.T) {
 		z := gzip.NewWriter(f)
 		w := tar.NewWriter(z)
 		for _, h := range entries {
-			h := h
 			if err := w.WriteHeader(&h); err != nil {
 				t.Fatal(err)
 			}
@@ -387,7 +386,6 @@ func TestUntarStaysInside(t *testing.T) {
 		{Name: "F.framework/Versions/A/F", Typeflag: tar.TypeReg, Mode: 0o755},
 		{Name: "F.framework/F", Typeflag: tar.TypeSymlink, Linkname: "Versions/A/F"},
 	} {
-		h := h
 		w.WriteHeader(&h)
 	}
 	w.Close()
