@@ -5,11 +5,14 @@ package linuxgtk3
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -1381,22 +1384,86 @@ func (w *window) Eval(js string) {
 }
 
 func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
-	if webkitWebViewCallAsyncJavascriptFunction == nil {
-		cb("", errors.New("mygo: Eval requires WebKitGTK 2.40 or later"))
+	if webkitWebViewCallAsyncJavascriptFunction != nil {
+		id := pending.add(func(source, res ptr) {
+			var gerr ptr
+			v := webkitWebViewCallAsyncJavascriptFunctionFinish(source, res, &gerr)
+			if gerr != 0 {
+				cb("", gErr(gerr))
+				return
+			}
+			s := takeStr(jscValueToString(v))
+			gObjectUnref(v)
+			cb(s, nil)
+		})
+		webkitWebViewCallAsyncJavascriptFunction(w.web, unsafe.StringData(body), len(body), 0, nil, nil, 0, cbAsyncReady, id)
 		return
 	}
-	id := pending.add(func(source, res ptr) {
-		var gerr ptr
-		v := webkitWebViewCallAsyncJavascriptFunctionFinish(source, res, &gerr)
-		if gerr != 0 {
-			cb("", gErr(gerr))
-			return
+	// WebKitGTK 2.28 (Kylin V10) has neither call_async_javascript_function
+	// nor evaluate_javascript (2.40+). Its run_javascript (2.0+) does not
+	// await the promise an async function body returns. Run the body in an
+	// IIFE and post its result, once awaited, through the page's "mygo"
+	// script message handler; evalDeliver routes it back to cb. The mark
+	// is private to the process so page messages are never mistaken for
+	// eval results.
+	id := evalAdd(cb)
+	prefix := strconv.Quote(evalMark + strconv.Itoa(int(id)) + "|")
+	script := "(async()=>{try{const r=await(async()=>{\n" + body +
+		"\n})();webkit.messageHandlers.mygo.postMessage(" + prefix + "+'1|'+r)}" +
+		"catch(e){webkit.messageHandlers.mygo.postMessage(" + prefix +
+		"+'0|'+(e&&e.toString()||String(e)))}})()"
+	webkitWebViewRunJavascript(w.web, cs(script), 0, 0, 0)
+}
+
+// evalMark and evalCalls carry the result of an Eval back from older
+// WebKitGTK, whose run_javascript does not await the promise of an async
+// function body. The body posts its result through the "mygo" script
+// message handler, bracketed by this process-private mark and tagged with
+// an id unique to the call.
+var evalMark = func() string {
+	var b [12]byte
+	rand.Read(b[:])
+	return "mygo-eval-" + hex.EncodeToString(b[:]) + ";"
+}()
+
+var evalCalls = struct {
+	sync.Mutex
+	next ptr
+	m    map[ptr]func(string, error)
+}{m: map[ptr]func(string, error){}}
+
+func evalAdd(cb func(string, error)) ptr {
+	evalCalls.Lock()
+	defer evalCalls.Unlock()
+	evalCalls.next++
+	evalCalls.m[evalCalls.next] = cb
+	return evalCalls.next
+}
+
+// evalDeliver routes an eval result posted by the page back to its caller.
+// It reports whether msg was an eval result (and so must not reach the
+// page's own message handler).
+func evalDeliver(msg string) bool {
+	if !strings.HasPrefix(msg, evalMark) {
+		return false
+	}
+	parts := strings.SplitN(msg[len(evalMark):], "|", 3)
+	if len(parts) == 3 {
+		if id, err := strconv.Atoi(parts[0]); err == nil {
+			evalCalls.Lock()
+			cb := evalCalls.m[ptr(id)]
+			delete(evalCalls.m, ptr(id))
+			evalCalls.Unlock()
+			if cb != nil {
+				if parts[1] == "1" {
+					cb(parts[2], nil)
+				} else {
+					cb("", errors.New(parts[2]))
+				}
+			}
 		}
-		s := takeStr(jscValueToString(v))
-		gObjectUnref(v)
-		cb(s, nil)
-	})
-	webkitWebViewCallAsyncJavascriptFunction(w.web, unsafe.StringData(body), len(body), 0, nil, nil, 0, cbAsyncReady, id)
+	}
+	return true
 }
 
 // SetZoom zooms the page, a web view's as the content scales it too.
@@ -2078,7 +2145,10 @@ func initWindowCallbacks() {
 	})
 	cbScriptMessage = purego.NewCallback(func(ucm, result, data ptr) {
 		if w := b().window(data); w != nil {
-			w.h.Message(takeStr(jscValueToString(webkitJavascriptResultGetJSValue(result))))
+			msg := takeStr(jscValueToString(webkitJavascriptResultGetJSValue(result)))
+			if !evalDeliver(msg) {
+				w.h.Message(msg)
+			}
 		}
 	})
 	cbLoadChanged = purego.NewCallback(func(web ptr, event int32, data ptr) {
