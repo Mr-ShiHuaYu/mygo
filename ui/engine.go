@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/internal/i18nlink"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/reactive"
 	"github.com/egoist/mygo/internal/scene"
@@ -89,6 +90,8 @@ type engine struct {
 	lastTouch bool
 	// insetsSig is Context.SafeArea's signal, nil until a view reads it.
 	insetsSig *reactive.Signal[Insets]
+	// reservedSig is Context.Reserved's, nil until a view reads it.
+	reservedSig *reactive.Signal[Reserved]
 	// regionChanged reads the user's regional formats again, once a view
 	// asked for them (Region).
 	regionChanged func()
@@ -158,6 +161,10 @@ type engine struct {
 	// no press, as a label out of its clickable row's box: the press goes
 	// to the row.
 	hitOver bool
+	// slopHit is the element hitIn found in whose hit slop (s.HitSlop)
+	// the pointer is, the nearest, and slopDist how far its box is, squared.
+	slopHit  nodeID
+	slopDist float32
 	// arranging is the innermost node arranging its children, which
 	// measuring them may lay out (relaid).
 	arranging nodeID
@@ -360,6 +367,8 @@ type engine struct {
 	// one at a time. An any, so that apps without menus do not link the
 	// trigger's type through the engine's.
 	menuOpen any
+	// menuSig tells those that read PopoverMenuOpen, nil until one does.
+	menuSig changeSig
 
 	// motion is the code that animates, once an element has a transition
 	// (transition.go): nil in apps without, which do not link it. moving
@@ -477,9 +486,10 @@ type engine struct {
 	// pacing the drawings asking for a rate, a *pacer (framerate.go),
 	// repaints those asking to paint again later, a *repaintTimers
 	// (animate.go), and inMotion those telling whether they move, a
-	// *transitionings (transitioning.go), and sizes those telling their
-	// size, a *sizeWatches (elsize.go).
-	matches, inViews, truncs, pacing, repaints, inMotion, sizes any
+	// *transitionings (transitioning.go), sizes those telling their size,
+	// a *sizeWatches (elsize.go), and hooks the functions the app runs
+	// after each frame, a *frameHooks (afterframe.go).
+	matches, inViews, truncs, pacing, repaints, inMotion, sizes, hooks any
 	// unpace has the display refresh at its own rate again, for a frame
 	// asked for while the drawings asking for a rate had it refresh less
 	// often (framerate.go); nil until one asks.
@@ -512,6 +522,9 @@ type engine struct {
 	// the input with the focus into view for.
 	insets      platform.Insets
 	revealFocus bool
+	// reserved is what the system keeps of the window, in its DIPs
+	// (Context.Reserved).
+	reserved platform.Reserved
 	// focusAfter is the focus given to an element held back (AfterExits),
 	// which it takes once it shows, unless the focus moved meanwhile.
 	focusAfter *heldFocus
@@ -637,10 +650,12 @@ type engine struct {
 	// repeat says the key the shortcut running took came as the
 	// auto-repeat of a key held (ShortcutRepeated).
 	repeat bool
-	// ptr is the device of the last pointer event and pressure how hard
-	// it pressed (PointerEvent.Pointer, Pressure).
-	ptr      PointerType
-	pressure float32
+	// The last pointer sample, for PointerEvent's device, pressure,
+	// timestamp and pen angles.
+	ptr                 PointerType
+	pressure            float32
+	pointerTime         float64
+	tiltX, tiltY, twist int
 	// inputs is the state of those features, an *inputState made on
 	// first use (inputmore.go).
 	inputs any
@@ -704,14 +719,27 @@ type toucher interface {
 	// its insets. lowMemory lets go of what the next frames make again.
 	surface(s platform.Surface)
 	lowMemory()
-	// router follows a Router's View being made, which shows its pages
-	// as the system's stack where it asks and the window can
-	// (router_stack.go); canStack reports whether one made now would. r
-	// is a *Router: a method of *Router's type here would have every app
-	// link the Router's methods, as it does any type an interface's
-	// method names.
-	router(r any)
-	canStack() bool
+	// setBackSwiper connects Router's back-swipe handler to fingers once
+	// per window, returning true the first time (router_swipe.go).
+	// clearBackSwipe drops any active finger swipe when Router.BeginBack
+	// takes over, and resetTitleScroll clears the last title-scroll value
+	// sent to the host when a system stack changes screens (router_stack.go).
+	setBackSwiper(s backSwiper) bool
+	clearBackSwipe()
+	resetTitleScroll()
+}
+
+// backSwiper is what fingers ask of Router's back-swipe gesture
+// (router_swipe.go), registered by Router.View so apps without a Router do
+// not link it.
+type backSwiper interface {
+	edgeRTL() (rtl, ok bool)
+	stackMoves() bool
+	start()
+	to(x float32)
+	giveUp()
+	moving() bool
+	clear()
 }
 
 // newTouch makes what fingers do in a window, where the platform has
@@ -836,7 +864,13 @@ func (e *engine) mount(view func()) {
 					shown.Dispose()
 				}
 			})
-			lang := reactive.NewMemo(c.Locale)
+			type langState struct {
+				locale  string
+				catalog uint64
+			}
+			lang := reactive.NewMemo(func() langState {
+				return langState{c.Locale(), i18nlink.CatalogVersion.Load()}
+			})
 			reactive.NewEffect(func() {
 				lang.Get()
 				if shown != nil && !e.langInBody {
@@ -2090,8 +2124,12 @@ func (el Element) Focus(options ...FocusOptions) {
 		moved := e.focused != id
 		// The ring shows as the last input left it, as the web's focus()
 		// shows it: after Tab or a key pressing a button, not after a
-		// press of the pointer, unless options say FocusVisible.
-		e.setFocus(id, e.focusVisible || len(options) > 0 && options[0].FocusVisible)
+		// press of the pointer, unless options say otherwise.
+		visible := e.focusVisible
+		if len(options) > 0 {
+			visible = (visible || options[0].FocusVisible) && !options[0].NoRing
+		}
+		e.setFocus(id, visible)
 		if moved && e.focused == id && e.pressed == 0 && (len(options) == 0 || !options[0].PreventScroll) {
 			e.revealFocus = true
 			e.wake()
@@ -2105,9 +2143,18 @@ func (el Element) Focus(options ...FocusOptions) {
 // would, also when the last input was the pointer: a focus moved by a
 // gamepad or a remote, which the app handles itself. The next press of
 // the pointer that moves the focus hides it.
+//
+// NoRing gives the focus with no ring, no FocusVisible style and no
+// tooltip, also when the last input was the keyboard's, as focusVisible:
+// false does on the web: for a pointer that chooses where the keyboard
+// goes on from without moving the focus itself, as it enters a row,
+// presses its secondary button on it or presses one that keeps the focus
+// where it is (KeepFocus). The next Tab shows the ring again. It wins over
+// FocusVisible.
 type FocusOptions struct {
 	PreventScroll bool
 	FocusVisible  bool
+	NoRing        bool
 }
 
 // Ref keeps the element in r, to reach it from elsewhere.

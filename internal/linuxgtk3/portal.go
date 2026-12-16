@@ -48,27 +48,44 @@ func portalSignal(conn, sender, path, iface, signal, params, data ptr) {
 		if changed := theBackend.portal.changed; changed != nil {
 			changed(params)
 		}
+	case "NameOwnerChanged":
+		// The registration and settings belonged to the old portal. A new
+		// owner need not emit SettingChanged for its initial preferences.
+		portalRegistered = false
+		if childString(params, 2) != "" { // new owner; don't start a portal that just exited
+			portalAppearanceChanged()
+		}
 	case "SettingChanged":
-		// A preference, or the color scheme, changed.
-		ns := gVariantGetChildValue(params, 0)
-		name := goStr(gVariantGetString(ns, nil))
-		gVariantUnref(ns)
-		k := gVariantGetChildValue(params, 1)
-		key := goStr(gVariantGetString(k, nil))
-		gVariantUnref(k)
-		if name != appearanceSettings && name != gnomeInterfaceSettings {
-			return
+		name := childString(params, 0)
+		if name == appearanceSettings && childString(params, 1) == "color-scheme" {
+			portalAppearanceChanged()
+		} else if name == appearanceSettings || name == gnomeInterfaceSettings {
+			theBackend.h.ThemeChanged()
 		}
-		if name == appearanceSettings && key == "color-scheme" && traysAppearanceChanged != nil {
-			// The panels follow the desktop's scheme, whatever the app's.
-			traysAppearanceChanged()
-		}
-		// GTK tells ThemeChanged itself when its setting changes.
-		if name == appearanceSettings && key == "color-scheme" && followsSystem() && followSystemScheme(gtkSettingsGetDefault()) {
-			return
-		}
-		theBackend.h.ThemeChanged()
 	}
+}
+
+// portalAppearanceChanged tells the panels and GTK what the desktop's
+// scheme is: the panels follow it, and so does GTK's gtk-application-prefer-dark-theme
+// when the app follows the system, from which WebKitGTK takes pages'
+// prefers-color-scheme. GTK tells ThemeChanged itself when its setting
+// changes.
+func portalAppearanceChanged() {
+	if traysAppearanceChanged != nil {
+		traysAppearanceChanged()
+	}
+	if followsSystem() && followSystemScheme(gtkSettingsGetDefault()) {
+		return
+	}
+	theBackend.h.ThemeChanged()
+}
+
+// childString returns the string child i of the tuple v.
+func childString(v ptr, i uintptr) string {
+	c := gVariantGetChildValue(v, i)
+	s := goStr(gVariantGetString(c, nil))
+	gVariantUnref(c)
+	return s
 }
 
 // The namespaces of the settings portal that preferences come from.
@@ -78,9 +95,12 @@ const (
 )
 
 // watchPortalSettings follows the changes of the settings the desktop
-// portal gives.
+// portal gives, and the portal's owner, so a restarted portal's initial
+// preferences reach the app even if it never emits SettingChanged.
 func watchPortalSettings() {
 	if conn, err := bus(); err == nil {
+		gDBusConnectionSignalSubscribe(conn, cs("org.freedesktop.DBus"), cs("org.freedesktop.DBus"), cs("NameOwnerChanged"),
+			cs("/org/freedesktop/DBus"), cs(portalName), 0, cbPortalSignal, 0, 0)
 		gDBusConnectionSignalSubscribe(conn, cs(portalName), cs("org.freedesktop.portal.Settings"), cs("SettingChanged"), cs(portalPath), nil, 0, cbPortalSignal, 0, 0)
 	}
 }

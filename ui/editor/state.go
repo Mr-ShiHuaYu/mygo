@@ -85,6 +85,12 @@ type State struct {
 	// NoFolding hides the fold markers of the gutter and turns folding
 	// off.
 	NoFolding bool
+	// KeepFoldMarkers keeps the markers on unfolded lines visible when
+	// the pointer leaves the gutter. NoFolding hides all markers.
+	KeepFoldMarkers bool
+	// BracketColors colors the brackets of nested pairs by their depth
+	// (Theme.Brackets), as VS Code's bracket pair colorization.
+	BracketColors bool
 	// NoActiveLine stops highlighting the text area of lines with a caret.
 	NoActiveLine bool
 	// CursorShape is the shape of the carets: bars by default, blocks
@@ -334,7 +340,8 @@ func (st *State) options() options {
 		scrollPastEnd: !st.NoScrollPastEnd && !st.FitContent, scrollMargin: scrollMargin,
 		keepScrollbars: st.KeepScrollbars, hideScrollbars: st.NoScrollbars, noScrollbarCarets: st.NoScrollbarCarets, scrollbar: st.Scrollbar,
 		autoClose: !st.NoAutoClose, noCommentAtEnd: st.NoExtendCommentsAtEnd,
-		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, fitContent: st.FitContent,
+		folding: !st.NoFolding, keepFoldMarkers: st.KeepFoldMarkers,
+		bracketColors: st.BracketColors, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, fitContent: st.FitContent,
 		placeholder: st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, multiCursorModifier: st.MultiCursorModifier, gutterMarks: st.GutterMarks,
 		backgrounds: st.LineBackgrounds, textBgs: st.TextBackgrounds, semantic: st.SemanticTokens, diffBase: st.DiffBase, changeColumn: st.ChangeColumn, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
@@ -698,7 +705,7 @@ func (st *State) FindMatches() (count, current int) {
 
 // Fold folds the lines indented under line, up to its closing bracket,
 // or the run of imports it starts, as the gutter's marker does; Unfold
-// unfolds them.
+// unfolds them. NoFolding stops the folding commands, not these.
 func (st *State) Fold(line int) {
 	st.ensure()
 	if !st.ed.isFolded(line) {
