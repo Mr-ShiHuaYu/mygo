@@ -5,8 +5,11 @@ package windows
 import (
 	"encoding/binary"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -139,7 +142,7 @@ func (shell) TrashItemResult(path string) (string, error) {
 // sink reports as the delete's newly created item.
 func trashItem(path string) (string, error) {
 	if windowsXP() || !has(procSHCreateItemFromParsingName) {
-		return "", fmt.Errorf("mygo: recycle bin is unavailable on Windows XP")
+		return trashItemXP(path)
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		if capacity, ok := recycleBinCapacity(path); ok && uint64(info.Size()) > capacity<<20 {
@@ -183,6 +186,189 @@ func trashItem(path string) (string, error) {
 		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin", path)
 	}
 	return sink.result, nil
+}
+
+// shFileOpStructW is SHFILEOPSTRUCTW, which 386 packs into 32 bytes and
+// amd64 and arm64 into 56.
+type shFileOpStructW struct {
+	hwnd                 uintptr
+	wFunc                uint32
+	pFrom                *uint16
+	pTo                  *uint16
+	flags                uint16
+	anyOperationsAborted int32
+	nameMappings         uintptr
+	progressTitle        *uint16
+}
+
+// shFileOpDelete is FO_DELETE, the wFunc of SHFileOperationW's delete.
+const shFileOpDelete = 0x0003
+
+// trashItemXP moves path to the recycle bin on Windows XP, whose shell has
+// no IFileOperation: SHFileOperationW with FOF_ALLOWUNDO recycles the item
+// on a fixed drive whose recycle bin exists. Windows XP names a recycled
+// item D<n>.<ext> under the drive's RECYCLER (NTFS) or RECYCLED folder,
+// not as the $R item of a $I file pair, so the item is found by comparing
+// that folder before and after the move.
+//
+// The shell deletes for good an item a drive's recycle bin cannot take,
+// and FOF_NOCONFIRMATION would let it do that without a word. The drive
+// type, the presence of the folder, and the size of the item against the
+// XP bin's default 10 percent of the volume are checked first, and an
+// item that left no new entry in the bin is reported as deleted.
+func trashItemXP(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: %w", path, err)
+	}
+	dirs, ok := recycleBinDirs(path)
+	if !ok {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: only fixed drives have one on Windows XP", path)
+	}
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: the drive has none", path)
+	}
+	if total, ok := volumeBytes(dirs[0]); ok {
+		limit := total / 10
+		if itemExceeds(info, path, limit) {
+			return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: it is larger than the recycle bin", path)
+		}
+	}
+	before := recycleEntries(dirs)
+	from, err := syscall.UTF16FromString(path)
+	if err != nil {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: %w", path, err)
+	}
+	from = append(from, 0) // the shell wants a second terminating NUL
+	op := shFileOpStructW{
+		wFunc: shFileOpDelete,
+		pFrom: &from[0],
+		flags: fofSilent | fofNoConfirmation | fofNoErrorUI | fofNoConfirmMkdir | fofAllowUndo,
+	}
+	procSHFileOperationW := shell32.NewProc("SHFileOperationW")
+	r, _, _ := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
+	runtime.KeepAlive(from)
+	if r != 0 {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: SHFileOperationW failed (code %d)", path, r)
+	}
+	if op.anyOperationsAborted != 0 {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: SHFileOperationW was aborted", path)
+	}
+	afterDirs, _ := recycleBinDirs(path)
+	result := recycleNewEntry(before, recycleEntries(afterDirs))
+	if result == "" {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: Windows deleted it permanently", path)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("mygo: cannot move %s to the recycle bin: it is still there", path)
+	}
+	return result, nil
+}
+
+// recycleBinDirs returns the directories of the recycle bin of the volume
+// path is on, or ok false when the volume is not a fixed drive. Windows XP
+// keeps recycled items in <root>\RECYCLER\<SID> on NTFS volumes and in
+// <root>\RECYCLED on FAT volumes; the root and each of its direct
+// subdirectories are listed so that a missing SID folder has none.
+func recycleBinDirs(path string) ([]string, bool) {
+	procGetVolumePathNameW := kernel32.NewProc("GetVolumePathNameW")
+	buf := make([]uint16, syscall.MAX_PATH)
+	if r, _, _ := procGetVolumePathNameW.Call(uintptr(unsafe.Pointer(u16(path))), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))); r == 0 {
+		return nil, false
+	}
+	root := syscall.UTF16ToString(buf)
+	procGetDriveTypeW := kernel32.NewProc("GetDriveTypeW")
+	if r, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(u16(root)))); r != driveFixed {
+		return nil, false
+	}
+	var dirs []string
+	for _, name := range []string{"RECYCLER", "RECYCLED"} {
+		top := filepath.Join(root, name)
+		if fi, err := os.Stat(top); err != nil || !fi.IsDir() {
+			continue
+		}
+		dirs = append(dirs, top)
+		if ents, err := os.ReadDir(top); err == nil {
+			for _, e := range ents {
+				if e.IsDir() {
+					dirs = append(dirs, filepath.Join(top, e.Name()))
+				}
+			}
+		}
+	}
+	return dirs, true
+}
+
+const driveFixed = 3 // DRIVE_FIXED
+
+// recycleEntries lists the entries of the given recycle bin directories.
+func recycleEntries(dirs []string) map[string]struct{} {
+	entries := map[string]struct{}{}
+	for _, dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			entries[filepath.Join(dir, e.Name())] = struct{}{}
+		}
+	}
+	return entries
+}
+
+// recycleNewEntry returns the entry present after a move but not before,
+// one XP names with a D, as D1.txt or D2. When there are several, the
+// first by path is returned.
+func recycleNewEntry(before, after map[string]struct{}) string {
+	var found []string
+	for path := range after {
+		if _, ok := before[path]; ok {
+			continue
+		}
+		if name := filepath.Base(path); name != "" && (name[0] == 'D' || name[0] == 'd') {
+			found = append(found, path)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	sort.Strings(found)
+	return found[0]
+}
+
+// volumeBytes returns the size of the volume the given path is on.
+func volumeBytes(path string) (uint64, bool) {
+	var total uint64
+	procGetDiskFreeSpaceExW := kernel32.NewProc("GetDiskFreeSpaceExW")
+	if r, _, _ := procGetDiskFreeSpaceExW.Call(uintptr(unsafe.Pointer(u16(path))), 0, uintptr(unsafe.Pointer(&total)), 0); r == 0 || total == 0 {
+		return 0, false
+	}
+	return total, true
+}
+
+// itemExceeds reports whether path, a file or a directory, is larger than
+// limit bytes. A directory is walked until its size passes the limit.
+func itemExceeds(info os.FileInfo, path string, limit uint64) bool {
+	if info.Mode().IsRegular() {
+		return uint64(info.Size()) > limit
+	}
+	if !info.IsDir() {
+		return false
+	}
+	var total uint64
+	filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+			total += uint64(fi.Size())
+			if total > limit {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return total > limit
 }
 
 // recycleBinKey returns the key, under HKEY_CURRENT_USER, of the settings

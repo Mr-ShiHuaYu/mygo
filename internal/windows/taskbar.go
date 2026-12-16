@@ -16,6 +16,7 @@ import (
 var (
 	clsidTaskbarList = guid("56fdf344-fd6d-11d0-958a-006097c9a090")
 	iidITaskbarList3 = guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")
+	iidITaskbarList  = guid("56fdf342-fd6d-11d0-958a-006097c9a090")
 )
 
 // ITaskbarList3 vtable indices and progress flags (ShObjIdl_core.h).
@@ -63,22 +64,45 @@ func (b *Backend) taskbar() uintptr {
 	return b.taskbarList
 }
 
+// taskbarLegacy returns the shell's ITaskbarList, which Windows XP has in
+// place of ITaskbarList3, or 0. It adds, deletes and activates taskbar
+// buttons only: progress, overlays and thumbnail toolbars it lacks.
+func (b *Backend) taskbarLegacy() uintptr {
+	if b.taskbarLegacyList == 0 && !b.taskbarLegacyFailed {
+		var tl uintptr
+		hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidTaskbarList)), 0, clsctxInprocServer,
+			uintptr(unsafe.Pointer(&iidITaskbarList)), uintptr(unsafe.Pointer(&tl)))
+		if failed(hr) || tl == 0 || failed(comCall(tl, tbHrInit)) {
+			b.taskbarLegacyFailed = true
+			return 0
+		}
+		b.taskbarLegacyList = tl
+	}
+	return b.taskbarLegacyList
+}
+
 // applyTaskbar puts the window's state on its taskbar button.
 func (w *window) applyTaskbar() {
-	tl := w.b.taskbar()
-	if tl == 0 {
+	if tl := w.b.taskbar(); tl != 0 {
+		if w.skipTaskbar {
+			comCall(tl, tbDeleteTab, w.hwnd)
+			return
+		}
+		w.applyProgress(tl)
+		if thumbApply != nil {
+			thumbApply(w)
+		}
+		if badgeApply != nil && w.b.badge != "" {
+			badgeApply(w)
+		}
 		return
 	}
+	// Windows XP's shell has only ITaskbarList: hide the button when the
+	// window asks to skip the taskbar, and nothing more.
 	if w.skipTaskbar {
-		comCall(tl, tbDeleteTab, w.hwnd)
-		return
-	}
-	w.applyProgress(tl)
-	if thumbApply != nil {
-		thumbApply(w)
-	}
-	if badgeApply != nil && w.b.badge != "" {
-		badgeApply(w)
+		if tl := w.b.taskbarLegacy(); tl != 0 {
+			comCall(tl, tbDeleteTab, w.hwnd)
+		}
 	}
 }
 
@@ -109,6 +133,11 @@ func (w *window) SetSkipTaskbar(v bool) {
 	}
 	w.skipTaskbar = v
 	tl := w.b.taskbar()
+	legacy := false
+	if tl == 0 {
+		tl = w.b.taskbarLegacy()
+		legacy = tl != 0
+	}
 	if tl == 0 {
 		return
 	}
@@ -119,6 +148,10 @@ func (w *window) SetSkipTaskbar(v bool) {
 		return
 	}
 	comCall(tl, tbAddTab, w.hwnd)
+	if legacy {
+		// ITaskbarList has no progress, overlay or toolbar to put back.
+		return
+	}
 	// Explorer handles both calls later. When it had not taken the button
 	// away yet, it may keep it, the toolbar too, and send no
 	// TaskbarButtonCreated (11 in 100 quick toggles on a CI runner); when

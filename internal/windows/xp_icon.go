@@ -5,9 +5,12 @@ package windows
 import (
 	"bytes"
 	"image"
+	"image/draw"
 	"image/png"
 	"math"
 	"unsafe"
+
+	"github.com/egoist/mygo/internal/platform"
 )
 
 // iconFromPNGImage decodes a PNG in Go and makes an icon of size by size
@@ -22,14 +25,31 @@ func iconFromPNGImage(data []byte, size int) uintptr {
 	if err != nil {
 		return 0
 	}
+	return iconFromImage(img, size)
+}
+
+// iconFromImage makes an icon of an already decoded image, fit to size by
+// size pixels keeping its aspect and centered on transparent pixels. It
+// is the path Windows XP takes for the icon of a notification's image,
+// webp and all formats Go decodes where Windows Vista and later have WIC,
+// and for app and tray icons from PNG.
+func iconFromImage(img image.Image, size int) uintptr {
 	nrgba := toNRGBA(img)
 	if size <= 0 {
 		size = nrgba.Bounds().Dx()
 	}
-	if nrgba.Bounds().Dx() != size || nrgba.Bounds().Dy() != size {
-		nrgba = resizeNRGBA(nrgba, size, size)
+	w, h := platform.FitIcon(nrgba.Bounds().Dx(), nrgba.Bounds().Dy(), size)
+	if w == 0 || h == 0 {
+		return 0
 	}
-	res := iconResource(nrgba)
+	canvas := nrgba
+	if w != nrgba.Bounds().Dx() || h != nrgba.Bounds().Dy() {
+		canvas = image.NewNRGBA(image.Rect(0, 0, size, size))
+		scaled := resizeNRGBA(nrgba, w, h)
+		off := image.Pt((size-w)/2, (size-h)/2)
+		draw.Draw(canvas, image.Rect(off.X, off.Y, off.X+w, off.Y+h), scaled, image.Point{}, draw.Src)
+	}
+	res := iconResource(canvas)
 	icon, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&res[0])), uintptr(len(res)), 1, 0x00030000, uintptr(size), uintptr(size), 0)
 	return icon
 }

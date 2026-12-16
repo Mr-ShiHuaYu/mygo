@@ -3,6 +3,8 @@
 package windows
 
 import (
+	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -23,6 +25,7 @@ var (
 	procGetLastInputInfo               = user32.NewProc("GetLastInputInfo")
 	procGetProcessInformation          = kernel32.NewProc("GetProcessInformation")
 	procSetProcessInformation          = kernel32.NewProc("SetProcessInformation")
+	procSetThreadExecutionState        = kernel32.NewProc("SetThreadExecutionState")
 )
 
 // Messages about power and the session, which the application window gets.
@@ -87,8 +90,7 @@ type reasonContext struct {
 
 func (p power) KeepAwake(display bool, reason string) func() {
 	if windowsXP() || !has(procPowerCreateRequest) {
-		// Power Request APIs are Vista+; Windows XP cannot keep the display awake.
-		return nil
+		return keepAwakeXP(display)
 	}
 	const (
 		contextSimpleString = 0x1
@@ -112,6 +114,51 @@ func (p power) KeepAwake(display bool, reason string) func() {
 			procPowerClearRequest.Call(h, r)
 		}
 		procCloseHandle.Call(h)
+	}
+}
+
+// SetThreadExecutionState flags, which Windows XP has in place of the
+// power requests of Vista and later.
+const (
+	esContinuous      = 0x80000000
+	esSystemRequired  = 0x00000001
+	esDisplayRequired = 0x00000002
+)
+
+// keepAwakeXP keeps the system, and with display the screen, awake on
+// Windows XP through SetThreadExecutionState. The state sticks to the
+// calling thread until the thread clears it or exits, so a locked thread
+// holds ES_CONTINUOUS while the request lasts and clears it on release.
+func keepAwakeXP(display bool) func() {
+	flags := uintptr(esContinuous | esSystemRequired)
+	if display {
+		flags |= esDisplayRequired
+	}
+	started := make(chan bool, 1)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		r, _, _ := procSetThreadExecutionState.Call(flags)
+		started <- r != 0
+		if r == 0 {
+			close(done)
+			return
+		}
+		<-stop
+		procSetThreadExecutionState.Call(esContinuous)
+		close(done)
+	}()
+	if !<-started {
+		return nil
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stop)
+			<-done
+		})
 	}
 }
 

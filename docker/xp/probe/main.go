@@ -1,3 +1,5 @@
+//go:build windows && 386
+
 // Command ffi-probe checks purego's 386 Windows calling convention against
 // msvcrt: a 32-bit argument and result, then a 64-bit one.
 package main

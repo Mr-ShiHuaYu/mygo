@@ -85,6 +85,13 @@ func (a appController) AddRecentDocument(path string) error {
 // of its jump list. SHAddToRecentDocs(NULL), what Electron calls, would
 // clear the recent files of every app.
 func (a appController) ClearRecentDocuments() error {
+	if windowsXP() {
+		// Windows XP has no jump lists or application destinations: clear
+		// the Recent folder as SHAddToRecentDocs(NULL) does, which is all
+		// the Recent category stands for there.
+		procSHAddToRecentDocs.Call(shardPathW, 0)
+		return nil
+	}
 	ad, err := coCreate(clsidApplicationDestinations, iidIApplicationDestinations)
 	if err != nil {
 		return err
@@ -100,6 +107,11 @@ func (a appController) ClearRecentDocuments() error {
 // custom list shows only when it asks for it, and the tasks. CommitList
 // replaces the whole list, which package mygo keeps.
 func (a appController) SetJumpList(list platform.JumpList) error {
+	if windowsXP() {
+		// Windows XP has no jump list: tasks and categories have nowhere
+		// to show, and the Recent category is the Recent folder it keeps.
+		return nil
+	}
 	tasks := list.Tasks
 	dl, err := coCreate(clsidDestinationList, iidICustomDestinationList)
 	if err != nil {

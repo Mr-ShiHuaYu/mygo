@@ -560,10 +560,19 @@ func (b *Backend) showNotification(n *platform.Notification) error {
 	if n.Silent || n.Level == platform.NotificationPassive {
 		d.InfoFlags |= niifNoSound
 	}
-	if len(n.Image) > 0 && notificationIcon != nil && !windowsXP() {
+	if len(n.Image) > 0 && notificationIcon != nil {
 		if t.balloon = notificationIcon(n.Image, dpiOf(b.appHwnd)); t.balloon != 0 {
-			d.BalloonIcon = t.balloon
-			d.InfoFlags |= niifLargeIcon
+			if windowsXP() {
+				// Windows XP has no hBalloonIcon: its balloon shows the
+				// icon of the notification area, which the image stands
+				// in for while the balloon shows and finishNotification
+				// puts back.
+				d.Icon = t.balloon
+				d.Flags |= nifIcon
+			} else {
+				d.BalloonIcon = t.balloon
+				d.InfoFlags |= niifLargeIcon
+			}
 		}
 	}
 	if r, _, _ := procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d))); r == 0 {

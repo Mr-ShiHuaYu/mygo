@@ -82,8 +82,12 @@ type Backend struct {
 
 	// ITaskbarList3 (taskbar.go) and the message telling a window its
 	// taskbar button exists.
-	taskbarList          uintptr
-	taskbarFailed        bool
+	taskbarList   uintptr
+	taskbarFailed bool
+	// taskbarLegacyList is the shell's ITaskbarList on Windows XP, whose
+	// shell has no ITaskbarList3: it hides and restores the button.
+	taskbarLegacyList    uintptr
+	taskbarLegacyFailed  bool
 	taskbarButtonCreated uint32
 
 	watchingPower bool

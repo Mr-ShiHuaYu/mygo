@@ -3,6 +3,10 @@
 package windows
 
 import (
+	"bytes"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -65,14 +69,19 @@ func wic() *wicAPI {
 // centered on transparent pixels. It returns 0 for an image WIC cannot
 // decode. The caller destroys the icon.
 func imageIcon(image []byte, size int) uintptr {
-	api := wic()
-	if size <= 0 || api.convertBitmapSource.Find() != nil {
+	if size <= 0 {
 		return 0
+	}
+	api := wic()
+	if windowsXP() || api.convertBitmapSource.Find() != nil {
+		// Windows XP and earlier have no WIC: decode the image in Go, as
+		// app and tray icons do there.
+		return decodeImageIcon(image, size)
 	}
 	var factory uintptr
 	if hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&api.clsidFactory)), 0, clsctxInprocServer,
 		uintptr(unsafe.Pointer(&api.iidFactory)), uintptr(unsafe.Pointer(&factory))); failed(hr) || factory == 0 {
-		return 0
+		return decodeImageIcon(image, size)
 	}
 	defer release(factory)
 	stream := memStream(image)
@@ -135,4 +144,15 @@ func imageIcon(image []byte, size int) uintptr {
 	}
 	icon, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&res[0])), uintptr(len(res)), 1, 0x00030000, uintptr(size), uintptr(size), 0)
 	return icon
+}
+
+// decodeImageIcon makes an icon of size by size pixels from an encoded
+// image with Go's decoders (PNG, JPEG and GIF), for the Windows XP path
+// that has no WIC.
+func decodeImageIcon(data []byte, size int) uintptr {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return 0
+	}
+	return iconFromImage(img, size)
 }
