@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -283,8 +284,10 @@ func compareDecimal(a, b string) int {
 }
 
 // WriteArchive writes the entries of dir (files, directories and symbolic
-// links, with their permissions) as a gzip compressed tar archive.
-func WriteArchive(w io.Writer, dir string, entries []string) error {
+// links, with their permissions) as a gzip compressed tar archive. The
+// names in executables are regular files that get mode 0755 whatever their
+// mode on disk: a build on Windows leaves no executable bit on its files.
+func WriteArchive(w io.Writer, dir string, entries []string, executables ...string) error {
 	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
 	if err != nil {
 		return err
@@ -316,6 +319,18 @@ func WriteArchive(w io.Writer, dir string, entries []string) error {
 			hdr.Name = filepath.ToSlash(rel)
 			if d.IsDir() {
 				hdr.Name += "/"
+			}
+			if len(executables) > 0 {
+				switch {
+				case info.Mode().IsRegular() && slices.Contains(executables, filepath.ToSlash(rel)):
+					hdr.Mode = 0o755
+				case runtime.GOOS == "windows" && info.Mode().IsRegular():
+					// Windows files carry no permission bits: 0666 from
+					// FileInfoHeader, which extracted files would keep.
+					hdr.Mode = 0o644
+				case runtime.GOOS == "windows" && d.IsDir():
+					hdr.Mode = 0o755
+				}
 			}
 			hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", ""
 			if err := tw.WriteHeader(hdr); err != nil {

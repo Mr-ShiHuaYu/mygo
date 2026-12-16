@@ -55,6 +55,10 @@ type fileWatchScan struct {
 	// races are entries that changed while the scan looked at them, which
 	// are reported as written.
 	races map[string]bool
+	// swallow holds entries whose creation the scan already saw while it
+	// reconciled them: the write notices of that same creation burst,
+	// queued once their directory was watched, are not reported again.
+	swallow map[string]bool
 	// ignored holds the directories Ignore ignored, by name in each
 	// listed directory that has some, so that notices about what is in
 	// them are dropped.
@@ -118,6 +122,7 @@ func newFileWatchScan(w *FileWatcher) *fileWatchScan {
 		stats:    map[string]bool{},
 		writes:   map[string]bool{},
 		races:    map[string]bool{},
+		swallow:  map[string]bool{},
 		ignored:  map[string]map[string]bool{},
 	}
 }
@@ -361,7 +366,14 @@ func (s *fileWatchScan) mark(n platform.FileWatchNotice) error {
 		return nil
 	}
 	s.stats[child] = true
-	if n.Kind == platform.FileWatchWrite {
+	if n.Kind == platform.FileWatchCreate {
+		if _, known := s.entries[child]; known {
+			// The scan listed the entry after it was created, so this
+			// notice only repeats its creation.
+			s.swallow[child] = true
+		}
+	}
+	if n.Kind == platform.FileWatchWrite && !s.swallow[child] {
 		s.writes[child] = true
 	}
 	if len(s.lists)+len(s.stats)+len(s.writes) > s.w.opts.MaxEntries {
@@ -494,6 +506,7 @@ func (s *fileWatchScan) events() []FileEvent {
 	clear(s.before)
 	clear(s.writes)
 	clear(s.races)
+	clear(s.swallow)
 	return events
 }
 
