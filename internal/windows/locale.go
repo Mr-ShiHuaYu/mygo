@@ -171,6 +171,7 @@ func (a appController) SetLanguages(tags []string, _ bool) {
 		return
 	}
 	a.b.languages = slices.Clone(tags)
+	a.b.dropMenuFonts()
 	// SetProcessPreferredUILanguages is Vista and later; Windows XP has no
 	// per-process display languages to set here.
 	if !has(procSetProcessPreferredUILanguages) {

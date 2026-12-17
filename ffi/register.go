@@ -3,7 +3,7 @@
 // and a binding that returns wrong values is worse than none. Binding
 // reports ErrUnsupported there instead.
 //
-//go:build (darwin || linux) && (amd64 || arm64 || 386) || windows && (amd64 || arm64)
+//go:build (darwin || linux) && (amd64 || arm64 || loong64 || 386) || windows && (amd64 || arm64 || loong64)
 
 package ffi
 

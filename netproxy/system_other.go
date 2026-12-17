@@ -1,4 +1,4 @@
-//go:build !windows && !(darwin && !ios && (amd64 || arm64 || 386)) && !(linux && !android && (amd64 || arm64 || 386))
+//go:build !windows && !(darwin && !ios && (amd64 || arm64 || 386)) && !(linux && !android && (amd64 || arm64 || 386 || loong64))
 
 package netproxy
 
