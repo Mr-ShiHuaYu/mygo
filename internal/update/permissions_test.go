@@ -1,7 +1,10 @@
 package update
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,5 +54,46 @@ func TestUpdateFilePermissions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WriteArchive gives the named executables mode 0755 whatever their mode
+// on disk, as a build on Windows leaves no executable bit on its files,
+// and leaves other files 0644.
+func TestWriteArchiveExecutable(t *testing.T) {
+	src := writeTree(t, map[string]string{"app": "app", "config": "config", "dir/config": "config"})
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Join(src, "app"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := WriteArchive(&buf, src, []string{"app", "config", "dir"}, "app"); err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]int64{}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[hdr.Name] = hdr.Mode
+	}
+	if modes["app"] != 0o755 {
+		t.Errorf("mode of the executable = %o, want 755", modes["app"])
+	}
+	if modes["config"] != 0o644 {
+		t.Errorf("mode of a file = %o, want 644", modes["config"])
+	}
+	if runtime.GOOS == "windows" && modes["dir/"] != 0o755 {
+		t.Errorf("mode of a directory = %o, want 755", modes["dir/"])
 	}
 }
