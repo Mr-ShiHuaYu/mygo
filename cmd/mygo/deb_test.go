@@ -173,11 +173,16 @@ func TestLinuxPackagePermissions(t *testing.T) {
 			t.Errorf("rpm resource mode = %o, want 644", rpmModes["/opt/my-app/config.yaml"])
 		}
 	}
-	var buf bytes.Buffer
-	if err := update.WriteArchive(&buf, stage, []string{"my-app", "config.yaml"}, "my-app"); err != nil {
+	written, err := writeArchive(c, stage, "linux-amd64", []string{"my-app", "config.yaml"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	gz, err := gzip.NewReader(&buf)
+	f, err := os.Open(written[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
 	if err != nil {
 		t.Fatal(err)
 	}
