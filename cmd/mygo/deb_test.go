@@ -169,15 +169,16 @@ func TestLinuxDesktopIconPath(t *testing.T) {
 // launcher on the desktops of its users.
 func TestLinuxPackagePermissions(t *testing.T) {
 	c := &Config{root: t.TempDir(), Name: "My App", Version: "1.0.0"}
-	c.Linux.GTK3 = true
 	c.Linux.WebView = new(false)
 	stage := t.TempDir()
-	app := filepath.Join(stage, "my-app")
-	if err := os.WriteFile(app, []byte("#!/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(app, 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"my-app", "config.yaml"} {
+		p := filepath.Join(stage, name)
+		if err := os.WriteFile(p, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := linuxPackageMode("my-app", "my-app", 0o644); got != 0o755 {
 		t.Errorf("mode of the app executable = %o, want 755", got)
@@ -185,18 +186,19 @@ func TestLinuxPackagePermissions(t *testing.T) {
 	if got := linuxPackageMode("config.yaml", "my-app", 0o644); got != 0o644 {
 		t.Errorf("mode of a resource = %o, want 644", got)
 	}
-	deb, err := writeDeb(c, stage, "my-app", "amd64", []string{"my-app"}, nil)
+	deb, err := writeDeb(c, stage, "my-app", "amd64", []string{"my-app", "config.yaml"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var appMode int64
+	debModes := map[string]int64{}
 	debEntries(t, deb, "data.tar.gz", func(hdr *tar.Header, content []byte) {
-		if strings.TrimPrefix(hdr.Name, "./") == "opt/my-app/my-app" {
-			appMode = hdr.Mode
-		}
+		debModes[strings.TrimPrefix(hdr.Name, "./")] = hdr.Mode
 	})
-	if appMode != 0o755 {
-		t.Errorf("deb app mode = %o, want 755", appMode)
+	if debModes["opt/my-app/my-app"] != 0o755 {
+		t.Errorf("deb app mode = %o, want 755", debModes["opt/my-app/my-app"])
+	}
+	if debModes["opt/my-app/config.yaml"] != 0o644 {
+		t.Errorf("deb resource mode = %o, want 644", debModes["opt/my-app/config.yaml"])
 	}
 	control := debMember(t, deb, "control.tar.gz")
 	for _, script := range []string{"postinst", "postrm"} {
@@ -210,20 +212,61 @@ func TestLinuxPackagePermissions(t *testing.T) {
 	if got := control["postrm"]; !strings.Contains(got, "remove_shortcut") || !strings.Contains(got, "/opt/my-app/my-app") {
 		t.Errorf("postrm:\n%s", got)
 	}
-	var buf bytes.Buffer
-	if err := update.WriteArchive(&buf, stage, []string{"my-app"}, "my-app"); err != nil {
-		t.Fatal(err)
+	if rpm, err := exec.LookPath("rpm"); err == nil {
+		written, err := writeRpm(c, stage, "my-app", "amd64", []string{"my-app", "config.yaml"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rpmModes := map[string]int64{}
+		query := rpmQuery(t, rpm, written, "-qp", "--qf", "[%{FILENAMES}\t%{FILEMODES:octal}\n]")
+		for line := range strings.SplitSeq(strings.TrimSuffix(query, "\n"), "\n") {
+			name, mode, ok := strings.Cut(line, "\t")
+			if !ok {
+				t.Fatalf("rpm file %q", line)
+			}
+			v, err := strconv.ParseInt(mode, 8, 64)
+			if err != nil {
+				t.Fatalf("rpm mode of %s: %v", name, err)
+			}
+			rpmModes[name] = v & 0o777
+		}
+		if rpmModes["/opt/my-app/my-app"] != 0o755 {
+			t.Errorf("rpm app mode = %o, want 755", rpmModes["/opt/my-app/my-app"])
+		}
+		if rpmModes["/opt/my-app/config.yaml"] != 0o644 {
+			t.Errorf("rpm resource mode = %o, want 644", rpmModes["/opt/my-app/config.yaml"])
+		}
 	}
-	gz, err := gzip.NewReader(&buf)
+	written, err := writeArchive(c, stage, "linux-amd64", []string{"my-app", "config.yaml"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hdr, err := tar.NewReader(gz).Next()
+	f, err := os.Open(written[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hdr.Name != "my-app" || hdr.Mode != 0o755 {
-		t.Errorf("archive first entry = %s %o, want my-app 755", hdr.Name, hdr.Mode)
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveModes := map[string]int64{}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		archiveModes[hdr.Name] = hdr.Mode
+	}
+	if archiveModes["my-app"] != 0o755 {
+		t.Errorf("archive app mode = %o, want 755", archiveModes["my-app"])
+	}
+	if archiveModes["config.yaml"] != 0o644 {
+		t.Errorf("archive resource mode = %o, want 644", archiveModes["config.yaml"])
 	}
 }
 
