@@ -174,6 +174,10 @@ type nodeExt struct {
 	// labelBy counts the node's Label calls: a binding of one sets the
 	// label only while no later call has named the node.
 	labelBy uint32
+	// placeholderBy counts the node's Placeholder calls, as labelBy
+	// counts its Label calls: a binding of one shows its placeholder only
+	// while no later call has set another (#4146).
+	placeholderBy uint32
 	// named says the app gave label (Label, or a Field around the
 	// element), which a text input's placeholder then leaves.
 	named bool
@@ -635,8 +639,16 @@ func (e *engine) retire(id nodeID) {
 		// Retired already: once in the list of those to free.
 		return
 	}
-	if d, ok := e.gesture.(*dragger); ok && d.keep(id) {
-		return
+	if d, ok := e.gesture.(*dragger); ok {
+		if d.keep(id) {
+			return
+		}
+		// Its record goes with it, and what its closure holds, as the
+		// list of DragRows: no drag looks it up again.
+		delete(d.sources, id)
+	}
+	if dr := e.madeDrops(); dr != nil {
+		delete(dr.targets, id)
 	}
 	for c := e.n(id).first; c != 0; {
 		// The next sibling first: the cleanups retire runs may take c

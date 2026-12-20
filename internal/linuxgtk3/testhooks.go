@@ -680,6 +680,34 @@ func TestTitleButtons(handle uintptr) []string {
 	return names
 }
 
+// TitleBarCompositor is what a hidden title bar's buttons depend on under
+// a compositor (titlebar.go). GTK 3 has no GdkToplevel capabilities, so
+// Known stays false; the decoration manager tells whether the compositor
+// prefers server-side decorations.
+type TitleBarCompositor struct {
+	// PrefersServer reports a Wayland compositor besides KWin that prefers
+	// server-side decorations, and Tiles that it draws windows itself.
+	PrefersServer, Tiles bool
+	// Capabilities are the window's GdkToplevelCapabilities (GTK 4.20),
+	// which GTK 3 does not have: Known is false.
+	Capabilities uint32
+	Known        bool
+	// Start and End are the window buttons of the desktop's layout.
+	Start, End string
+}
+
+// TestTitleBarCompositor tells what the window's compositor decides of its
+// hidden title bar's buttons.
+func TestTitleBarCompositor(handle uintptr) TitleBarCompositor {
+	w := windowByHandle(handle)
+	if w == nil {
+		return TitleBarCompositor{}
+	}
+	c := TitleBarCompositor{PrefersServer: w.b.compositorDecorates, Tiles: w.b.compositorDecorates}
+	c.Start, c.End = buttonLayout()
+	return c
+}
+
 // TestPressTitleButton clicks one of them.
 func TestPressTitleButton(handle uintptr, name string) bool {
 	names, buttons := titleButtons(windowByHandle(handle))

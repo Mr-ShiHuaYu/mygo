@@ -93,6 +93,9 @@ var TestX11Primary = linuxgtk3.TestX11Primary
 var TestX11Selection = linuxgtk3.TestX11Selection
 var TestX11StuckOwner = linuxgtk3.TestX11StuckOwner
 
+var TestTitleBarCompositor = linuxgtk3.TestTitleBarCompositor
+
+type TitleBarCompositor = linuxgtk3.TitleBarCompositor
 type TitleBarStyle = linuxgtk3.TitleBarStyle
 type TrayPixmap = linuxgtk3.TrayPixmap
 type X11Hints = linuxgtk3.X11Hints
