@@ -8,9 +8,7 @@ import (
 	"errors"
 	"io"
 	"math/bits"
-	"runtime"
 	"sync"
-	"sync/atomic"
 )
 
 // Binary patches follow Colin Percival's bsdiff: the new file is made of
@@ -33,11 +31,12 @@ type FlateWriter interface {
 	Reset(io.Writer)
 }
 
-// NewFlateWriter creates a DEFLATE compressor at the given level.
-// Defaults to the standard library; cmd/mygo registers a faster encoder
-// so built apps do not link it.
-var NewFlateWriter = func(w io.Writer, level int) (FlateWriter, error) {
-	return flate.NewWriter(w, level)
+// NewFlateWriter creates a DEFLATE compressor at the best level.
+// The CLI supplies a faster encoder here so apps need only the standard
+// library to apply the patches.
+var NewFlateWriter = func(w io.Writer) FlateWriter {
+	z, _ := flate.NewWriter(w, flate.BestCompression)
+	return z
 }
 
 const (
@@ -45,64 +44,34 @@ const (
 	diffHashMul   = 0x9e3779b97f4a7c15
 	diffMaxChain  = 32
 	diffGoodMatch = 512
-	diffLevel     = flate.BestCompression
-	extraLevel    = flate.BestCompression
-	probeFlateLvl = 3
 )
 
-// bigDiff is the size of the old files whose patches are made one at a
-// time: the index of old takes up to twelve bytes a byte of it, so that
-// the deltas mygo build makes at once could otherwise take gigabytes.
+// Limit the number of large indexes alive at once across versions.
 const bigDiff = 64 << 20
 
 var (
-	bigDiffs   sync.Mutex
-	zeroChunk  [32 << 10]byte
-	diffSem    = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
-	flatePools [10]sync.Pool
-	int32Pool  sync.Pool
+	bigDiffs  sync.Mutex
+	flatePool sync.Pool
 )
 
-func getFlateWriter(dst io.Writer, level int) FlateWriter {
-	if level >= 0 && level < len(flatePools) {
-		if w, ok := flatePools[level].Get().(FlateWriter); ok {
-			w.Reset(dst)
-			return w
-		}
+func getFlateWriter(dst io.Writer) FlateWriter {
+	if w, ok := flatePool.Get().(FlateWriter); ok {
+		w.Reset(dst)
+		return w
 	}
-	w, err := NewFlateWriter(dst, level)
-	if err != nil {
-		w, _ = flate.NewWriter(dst, level)
-	}
-	return w
+	return NewFlateWriter(dst)
 }
 
-func putFlateWriter(w FlateWriter, level int) {
-	if w != nil && level >= 0 && level < len(flatePools) {
-		w.Reset(io.Discard)
-		flatePools[level].Put(w)
+// Each part is an independent DEFLATE stream up to a byte-aligned flush.
+// Only the last writer emits the end-of-stream marker.
+func finishDeflate(w FlateWriter, final bool) {
+	if final {
+		w.Close()
+	} else {
+		w.Flush()
 	}
-}
-
-func getInt32Slice(n int, zero bool) []int32 {
-	if p, ok := int32Pool.Get().(*[]int32); ok {
-		s := *p
-		if cap(s) >= n {
-			s = s[:n]
-			if zero {
-				clear(s)
-			}
-			return s
-		}
-		// Put smaller slice back? No, let GC collect if undersized.
-	}
-	return make([]int32, n)
-}
-
-func putInt32Slice(s []int32) {
-	if cap(s) > 0 && cap(s) <= 16<<20 {
-		int32Pool.Put(&s)
-	}
+	w.Reset(io.Discard)
+	flatePool.Put(w)
 }
 
 type diffBlock struct {
@@ -122,27 +91,23 @@ func buildHashIndex(old []byte) hashIndex {
 	if n < diffKeyBytes {
 		return hashIndex{old: old}
 	}
-	// Every position of old is indexed: indexing every few bytes only, as
-	// a faster index would, misses the short matches that make most of
-	// what an executable's patch saves, making deltas a third larger.
+	// Index every position to catch the short, unaligned matches common in
+	// executables. One bucket per one or two positions keeps the index
+	// within eight bytes per input byte even at a power-of-two boundary.
 	nSlots := n - diffKeyBytes + 1
-	tableSize := 1024
-	for tableSize < nSlots {
-		tableSize <<= 1
-	}
-	shift := uint(64 - bits.TrailingZeros(uint(tableSize)))
-	head := getInt32Slice(tableSize, true)
-	prev := getInt32Slice(nSlots, false)
+	bucketBits := bits.Len(uint(nSlots)) - 1
+	shift := uint(64 - bucketBits)
+	head := make([]int32, 1<<bucketBits)
+	prev := make([]int32, nSlots)
 	var prevV uint64
-	hasPrev := false
 	for idx := range nSlots {
 		v := binary.LittleEndian.Uint64(old[idx:])
-		if hasPrev && v == prevV {
+		if idx > 0 && v == prevV {
 			// Skip consecutive identical 8-byte words (zero padding, NOP sleds)
 			// so repetitive regions do not flood hash chains.
 			continue
 		}
-		prevV, hasPrev = v, true
+		prevV = v
 		h := (v * diffHashMul) >> shift
 		prev[idx] = head[h]
 		head[h] = int32(idx + 1)
@@ -155,13 +120,7 @@ func buildHashIndex(old []byte) hashIndex {
 	}
 }
 
-func (idx *hashIndex) release() {
-	putInt32Slice(idx.head)
-	putInt32Slice(idx.prev)
-	idx.head, idx.prev = nil, nil
-}
-
-func (idx *hashIndex) search(b []byte, hint int) (bestLen, bestPos int) {
+func (idx *hashIndex) search(b []byte) (bestLen, bestPos int) {
 	if len(b) < diffKeyBytes || len(idx.head) == 0 {
 		return 0, 0
 	}
@@ -179,7 +138,7 @@ func (idx *hashIndex) search(b []byte, hint int) (bestLen, bestPos int) {
 			continue
 		}
 		m := diffKeyBytes + matchLen(old[pos+diffKeyBytes:], b[diffKeyBytes:])
-		if m > bestLen || (m == bestLen && absInt(pos-hint) < absInt(bestPos-hint)) {
+		if m > bestLen {
 			bestLen, bestPos = m, pos
 			if m >= diffGoodMatch {
 				break
@@ -190,42 +149,9 @@ func (idx *hashIndex) search(b []byte, hint int) (bestLen, bestPos int) {
 }
 
 type diffChunkResult struct {
-	blocks    []diffBlock
-	diffC     []byte
-	extra     []byte
-	endOldPos int
-}
-
-func writeDiffBytes(w io.Writer, scratch, srcN, srcO []byte) {
-	i := 0
-	n := len(srcN)
-	for i < n {
-		// Fast-path: stream long equal runs directly from the read-only zeroChunk.
-		if i+8 <= n && binary.LittleEndian.Uint64(srcN[i:]) == binary.LittleEndian.Uint64(srcO[i:]) {
-			z := 8 + matchLen(srcN[i+8:], srcO[i+8:])
-			i += z
-			for z > 0 {
-				k := min(z, len(zeroChunk))
-				_, _ = w.Write(zeroChunk[:k])
-				z -= k
-			}
-			continue
-		}
-		// Compute diff bytes into scratch until the next >=64-byte equal run or buffer full.
-		out := 0
-		for i < n && out < len(scratch) {
-			if i+64 <= n && binary.LittleEndian.Uint64(srcN[i:]) == binary.LittleEndian.Uint64(srcO[i:]) &&
-				binary.LittleEndian.Uint64(srcN[i+8:]) == binary.LittleEndian.Uint64(srcO[i+8:]) {
-				break
-			}
-			scratch[out] = srcN[i] - srcO[i]
-			out++
-			i++
-		}
-		if out > 0 {
-			_, _ = w.Write(scratch[:out])
-		}
-	}
+	blocks []diffBlock
+	diffC  []byte
+	extra  []byte
 }
 
 func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
@@ -234,20 +160,8 @@ func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
 	extra := make([]byte, 0, min(len(subNew)>>4, 256<<10))
 
 	var diffBuf bytes.Buffer
-	var diffW FlateWriter
+	diffW := getFlateWriter(&diffBuf)
 	var scratch [32 << 10]byte
-	wroteDiff := false
-	ensureDiffWriter := func() FlateWriter {
-		if diffW == nil {
-			diffW = getFlateWriter(&diffBuf, diffLevel)
-		}
-		return diffW
-	}
-	defer func() {
-		if diffW != nil {
-			putFlateWriter(diffW, diffLevel)
-		}
-	}()
 
 	var scan, pos, length int
 	var lastScan, lastPos, lastOffset int
@@ -257,30 +171,20 @@ func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
 		scan += length
 		scsc := scan
 		for scan < len(subNew) {
-			if oPos := scan + lastOffset; oPos >= 0 && oPos+8 <= len(old) && scan+8 <= len(subNew) {
-				if binary.LittleEndian.Uint64(old[oPos:]) == binary.LittleEndian.Uint64(subNew[scan:]) {
-					m := 8 + matchLen(old[oPos+8:], subNew[scan+8:])
-					if m >= 12 {
-						length, pos = m, oPos
-						scsc = scan + m
-						oldScore = m
-						break
-					}
-				} else if oPos+16 <= len(old) && scan+16 <= len(subNew) &&
-					binary.LittleEndian.Uint64(old[oPos+8:]) == binary.LittleEndian.Uint64(subNew[scan+8:]) {
-					// A 1..8 byte relocation inside an otherwise matching region:
-					// stay on lastOffset without probing the hash table.
-					m := 8 + matchLen(old[oPos+16:], subNew[scan+16:])
-					if m >= 12 {
-						scan += 8
-						length, pos = m, oPos+8
-						scsc = scan + m
-						oldScore = m
-						break
-					}
+			// Stay on the previous alignment through long matches and
+			// relocations that change up to eight bytes at a time.
+			if at := scan + lastOffset; at >= 0 && at+8 <= len(old) && scan+8 <= len(subNew) {
+				skip := 0
+				if binary.LittleEndian.Uint64(old[at:]) != binary.LittleEndian.Uint64(subNew[scan:]) {
+					skip = 8
+				}
+				if m := matchLen(old[at+skip:], subNew[scan+skip:]); m >= 12 {
+					scan += skip
+					length, pos, oldScore = m, at+skip, m
+					break
 				}
 			}
-			length, pos = idx.search(subNew[scan:], scan+lastOffset)
+			length, pos = idx.search(subNew[scan:])
 			for ; scsc < scan+length; scsc++ {
 				if oPos := scsc + lastOffset; oPos >= 0 && oPos < len(old) && old[oPos] == subNew[scsc] {
 					oldScore++
@@ -300,69 +204,22 @@ func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
 
 		// Extend the previous match forwards and this one backwards, as
 		// long as at least half of the bytes match.
-		lenF := 0
-		if maxF := min(scan-lastScan, len(old)-lastPos); maxF > 0 {
-			s, best, i := 0, 0, 0
-			for i+8 <= maxF {
-				if binary.LittleEndian.Uint64(old[lastPos+i:]) == binary.LittleEndian.Uint64(subNew[lastScan+i:]) {
-					s += 8
-					i += 8
-					if s*2-i > best*2-lenF {
-						best, lenF = s, i
-					}
-					continue
-				}
-				for k := range 8 {
-					if old[lastPos+i+k] == subNew[lastScan+i+k] {
-						s++
-					}
-					if s*2-(i+k+1) > best*2-lenF {
-						best, lenF = s, i+k+1
-					}
-				}
-				i += 8
+		lenF, lenB := 0, 0
+		for i, s, best := 0, 0, 0; i < min(scan-lastScan, len(old)-lastPos); i++ {
+			if old[lastPos+i] == subNew[lastScan+i] {
+				s++
 			}
-			for i < maxF {
-				if old[lastPos+i] == subNew[lastScan+i] {
-					s++
-				}
-				i++
-				if s*2-i > best*2-lenF {
-					best, lenF = s, i
-				}
+			if s*2-(i+1) > best*2-lenF {
+				best, lenF = s, i+1
 			}
 		}
-		lenB := 0
 		if scan < len(subNew) {
-			if maxB := min(scan-lastScan, pos); maxB > 0 {
-				s, best, i := 0, 0, 0
-				for i+8 <= maxB {
-					if binary.LittleEndian.Uint64(old[pos-i-8:]) == binary.LittleEndian.Uint64(subNew[scan-i-8:]) {
-						s += 8
-						i += 8
-						if s*2-i > best*2-lenB {
-							best, lenB = s, i
-						}
-						continue
-					}
-					for k := 1; k <= 8; k++ {
-						if old[pos-(i+k)] == subNew[scan-(i+k)] {
-							s++
-						}
-						if s*2-(i+k) > best*2-lenB {
-							best, lenB = s, i+k
-						}
-					}
-					i += 8
+			for i, s, best := 1, 0, 0; i <= min(scan-lastScan, pos); i++ {
+				if old[pos-i] == subNew[scan-i] {
+					s++
 				}
-				for i < maxB {
-					i++
-					if old[pos-i] == subNew[scan-i] {
-						s++
-					}
-					if s*2-i > best*2-lenB {
-						best, lenB = s, i
-					}
+				if s*2-i > best*2-lenB {
+					best, lenB = s, i
 				}
 			}
 		}
@@ -383,9 +240,13 @@ func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
 			lenB -= lenS
 		}
 
-		if lenF > 0 {
-			writeDiffBytes(ensureDiffWriter(), scratch[:], subNew[lastScan:lastScan+lenF], old[lastPos:lastPos+lenF])
-			wroteDiff = true
+		for off := 0; off < lenF; {
+			n := min(len(scratch), lenF-off)
+			for i := range n {
+				scratch[i] = subNew[lastScan+off+i] - old[lastPos+off+i]
+			}
+			diffW.Write(scratch[:n])
+			off += n
 		}
 		extra = append(extra, subNew[lastScan+lenF:scan-lenB]...)
 		b := diffBlock{lenF, scan - lenB - (lastScan + lenF), pos - lenB - (lastPos + lenF)}
@@ -399,102 +260,58 @@ func diffChunk(idx *hashIndex, subNew []byte, isLast bool) diffChunkResult {
 		lastScan, lastPos, lastOffset = scan-lenB, pos-lenB, pos-scan
 	}
 
-	var diffC []byte
-	if wroteDiff || isLast {
-		w := ensureDiffWriter()
-		if isLast {
-			_ = w.Close()
-		} else {
-			_ = w.Flush()
-		}
-		diffC = diffBuf.Bytes()
+	finishDeflate(diffW, isLast)
+	if !isLast {
+		// Each chunk starts at offset zero in old.
+		blocks[len(blocks)-1].seek -= lastPos
 	}
-	return diffChunkResult{
-		blocks:    blocks,
-		diffC:     diffC,
-		extra:     extra,
-		endOldPos: lastPos,
+	return diffChunkResult{blocks, diffBuf.Bytes(), extra}
+}
+
+// runChunks splits b at fixed offsets so scheduling and the number of
+// available CPUs have no effect on the patch. The caller bounds n.
+func runChunks(b []byte, n int, run func(i int, part []byte)) {
+	if n == 1 {
+		run(0, b)
+		return
 	}
+	size := (len(b) + n - 1) / n
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { run(i, b[i*size:min((i+1)*size, len(b))]) })
+	}
+	wg.Wait()
 }
 
 // Diff returns the patch that turns old into new.
 func Diff(old, new []byte) []byte {
 	if len(new) == 0 {
-		empty := deflateChunk(nil, extraLevel, true)
-		patch := binary.AppendUvarint(nil, 0)
-		patch = binary.AppendUvarint(patch, uint64(len(empty)))
-		patch = binary.AppendUvarint(patch, uint64(len(empty)))
-		return bytes.Join([][]byte{patch, empty, empty, empty}, nil)
+		old = nil
 	}
-
 	if len(old) > bigDiff {
 		bigDiffs.Lock()
 		defer bigDiffs.Unlock()
 	}
 	idx := buildHashIndex(old)
-	defer idx.release()
+	n := min(16, max(1, len(new)/(512<<10)))
+	results := make([]diffChunkResult, n)
+	runChunks(new, n, func(i int, part []byte) {
+		results[i] = diffChunk(&idx, part, i == n-1)
+	})
 
-	numChunks := 1
-	workers := runtime.GOMAXPROCS(0)
-	if len(new) >= 512<<10 && workers > 1 {
-		numChunks = min(16, max(workers, len(new)/(512<<10)))
-	}
-	chunkSize := (len(new) + numChunks - 1) / numChunks
-	actualChunks := (len(new) + chunkSize - 1) / chunkSize
-	results := make([]diffChunkResult, actualChunks)
-
-	if actualChunks == 1 {
-		results[0] = diffChunk(&idx, new, true)
-	} else {
-		var next atomic.Int32
-		var wg sync.WaitGroup
-		nW := min(workers, actualChunks)
-		wg.Add(nW)
-		for range nW {
-			go func() {
-				defer wg.Done()
-				for {
-					i := int(next.Add(1) - 1)
-					if i >= actualChunks {
-						return
-					}
-					diffSem <- struct{}{}
-					s := i * chunkSize
-					e := min(s+chunkSize, len(new))
-					results[i] = diffChunk(&idx, new[s:e], i == actualChunks-1)
-					<-diffSem
-				}
-			}()
-		}
-		wg.Wait()
-	}
-
-	// Stitch chunk blocks together: each chunk starts from oldPos=0, so the
-	// last block of chunk i resets oldPos back to 0 (and merges any leading
-	// seek-only block of chunk i+1 so Patch's block count bound always holds).
-	totalBlocks, totalExtra := 0, 0
-	diffParts := make([][]byte, 0, actualChunks)
-	for _, r := range results {
-		totalBlocks += len(r.blocks)
-		totalExtra += len(r.extra)
-		if len(r.diffC) > 0 {
-			diffParts = append(diffParts, r.diffC)
-		}
-	}
-	stitched := make([]diffBlock, 0, totalBlocks)
+	// Merge a leading seek into the previous chunk's last block. Patch
+	// allows only the very first block to produce no bytes.
+	var stitched []diffBlock
+	diffParts := make([][]byte, n)
+	extraParts := make([][]byte, n)
 	for i, r := range results {
-		if len(r.blocks) == 0 {
-			continue
-		}
 		bs := r.blocks
-		if i > 0 && len(stitched) > 0 && bs[0].diff == 0 && bs[0].extra == 0 {
+		if i > 0 && bs[0].diff == 0 && bs[0].extra == 0 {
 			stitched[len(stitched)-1].seek += bs[0].seek
 			bs = bs[1:]
 		}
 		stitched = append(stitched, bs...)
-		if i < len(results)-1 && len(stitched) > 0 {
-			stitched[len(stitched)-1].seek -= r.endOldPos
-		}
+		diffParts[i], extraParts[i] = r.diffC, r.extra
 	}
 
 	ctrlRaw := make([]byte, 0, len(stitched)*8)
@@ -503,36 +320,18 @@ func Diff(old, new []byte) []byte {
 		ctrlRaw = binary.AppendUvarint(ctrlRaw, uint64(b.extra))
 		ctrlRaw = binary.AppendVarint(ctrlRaw, int64(b.seek))
 	}
-	extraRaw := make([]byte, 0, totalExtra)
-	for _, r := range results {
-		extraRaw = append(extraRaw, r.extra...)
-	}
-
-	var ctrlC, extraC []byte
-	if len(ctrlRaw)+len(extraRaw) >= 64<<10 {
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			ctrlC = deflateChunk(ctrlRaw, extraLevel, true)
-		})
-		extraC = deflateParallel(extraRaw, extraLevel, 4)
-		wg.Wait()
-	} else {
-		ctrlC = deflateChunk(ctrlRaw, extraLevel, true)
-		extraC = deflateChunk(extraRaw, extraLevel, true)
-	}
+	extraRaw := bytes.Join(extraParts, nil)
+	var ctrlC []byte
+	var wg sync.WaitGroup
+	wg.Go(func() { ctrlC = deflateChunk(ctrlRaw, true) })
+	extraC := deflateParallel(extraRaw, true)
+	wg.Wait()
 	diffC := bytes.Join(diffParts, nil)
 
 	patch := binary.AppendUvarint(nil, uint64(len(stitched)))
 	patch = binary.AppendUvarint(patch, uint64(len(ctrlC)))
 	patch = binary.AppendUvarint(patch, uint64(len(diffC)))
 	return bytes.Join([][]byte{patch, ctrlC, diffC, extraC}, nil)
-}
-
-func absInt(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
 }
 
 func matchLen(a, b []byte) int {
@@ -551,97 +350,25 @@ func matchLen(a, b []byte) int {
 	return n
 }
 
-func deflateChunk(b []byte, level int, final bool) []byte {
+func deflateChunk(b []byte, final bool) []byte {
 	var buf bytes.Buffer
-	w := getFlateWriter(&buf, level)
-	_, _ = w.Write(b)
-	if final {
-		_ = w.Close()
-	} else {
-		_ = w.Flush()
-	}
-	putFlateWriter(w, level)
+	w := getFlateWriter(&buf)
+	w.Write(b)
+	finishDeflate(w, final)
 	return buf.Bytes()
 }
 
-// deflateParallel compresses b at level using up to maxChunks independent
-// RFC 1951 DEFLATE blocks flushed on byte boundaries when b is large.
-func deflateParallel(b []byte, level, maxChunks int) []byte {
-	workers := min(maxChunks, runtime.GOMAXPROCS(0))
-	if len(b) < 256<<10 || workers <= 1 {
-		return deflateChunk(b, level, true)
+// deflateParallel compresses b in up to four independent parts.
+func deflateParallel(b []byte, final bool) []byte {
+	if len(b) < 256<<10 {
+		return deflateChunk(b, final)
 	}
-	numChunks := min(workers, max(2, len(b)/(256<<10)))
-	chunkSize := (len(b) + numChunks - 1) / numChunks
-	actual := (len(b) + chunkSize - 1) / chunkSize
-	parts := make([][]byte, actual)
-	var wg sync.WaitGroup
-	for i := range actual {
-		s := i * chunkSize
-		e := min(s+chunkSize, len(b))
-		last := i == actual-1
-		wg.Go(func() {
-			parts[i] = deflateChunk(b[s:e], level, last)
-		})
-	}
-	wg.Wait()
+	n := min(4, max(2, len(b)/(256<<10)))
+	parts := make([][]byte, n)
+	runChunks(b, n, func(i int, part []byte) {
+		parts[i] = deflateChunk(part, final && i == n-1)
+	})
 	return bytes.Join(parts, nil)
-}
-
-// deflate compresses b, using parallel DEFLATE blocks for large inputs.
-func deflate(b []byte) []byte {
-	if len(b) < 256<<10 || runtime.GOMAXPROCS(0) <= 1 {
-		return deflateChunk(b, flate.BestCompression, true)
-	}
-	return deflateParallel(b, flate.BestCompression, runtime.GOMAXPROCS(0))
-}
-
-var errDeflateLimit = errors.New("deflate limit reached")
-
-type limitBufWriter struct {
-	buf   bytes.Buffer
-	limit int
-}
-
-func (l *limitBufWriter) Write(p []byte) (int, error) {
-	if l.buf.Len()+len(p) >= l.limit {
-		return 0, errDeflateLimit
-	}
-	return l.buf.Write(p)
-}
-
-// deflateLimit compresses b and returns the compressed bytes and true if
-// the result is strictly smaller than limit bytes. Otherwise it stops as
-// soon as output reaches limit and returns nil, false. A large b is tried
-// at a fast level, then compressed at the best one when it wins: the
-// delta carries the file whole then, and its size is what users download.
-func deflateLimit(b []byte, limit int) ([]byte, bool) {
-	if limit <= 0 {
-		return deflate(b), true
-	}
-	level := flate.BestCompression
-	if len(b) > 64<<10 {
-		level = probeFlateLvl
-	}
-	lw := &limitBufWriter{limit: limit}
-	w := getFlateWriter(lw, level)
-	defer putFlateWriter(w, level)
-	const step = 64 << 10
-	for off := 0; off < len(b); off += step {
-		end := min(off+step, len(b))
-		if _, err := w.Write(b[off:end]); err != nil {
-			return nil, false
-		}
-	}
-	if err := w.Close(); err != nil {
-		return nil, false
-	}
-	if level != flate.BestCompression {
-		if best := deflate(b); len(best) < lw.buf.Len() {
-			return best, true
-		}
-	}
-	return lw.buf.Bytes(), true
 }
 
 var errDamagedPatch = errors.New("damaged patch")

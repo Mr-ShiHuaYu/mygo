@@ -95,7 +95,12 @@ type ListElement[T any, K comparable] struct {
 	items []T
 	// label names an item, for assistive technology and typing.
 	label func(T) string
-	focus *Signal[bool]
+	// toggles makes a click on a row toggle it in or out of the choice,
+	// as a Cmd-click, and toggleAt one where it reports true
+	// (Toggles, ToggleAt).
+	toggles  bool
+	toggleAt func(item T, at Point) bool
+	focus    *Signal[bool]
 	// keep shows the chosen rows in the accent without the focus too
 	// (KeepAccent).
 	keep bool
@@ -503,7 +508,7 @@ func (l *ListElement[T, K]) mountRow(r *vrow[T, K]) {
 				l.tapped = true
 				return
 			}
-			if (l.reorder != nil || l.out != nil || l.drag != nil) && ev.Mods == 0 && ev.Clicks < 2 && l.ch.set != nil {
+			if (l.reorder != nil || l.out != nil || l.drag != nil) && l.clickMods(r.item, ev) == 0 && ev.Clicks < 2 && l.ch.set != nil {
 				hold := l.ch.set.PeekLen() > 1 && l.ch.set.PeekHas(r.key)
 				if l.across != nil && l.across.chosen != nil && l.reorder == nil && l.out == nil {
 					// A drag over the cells chooses them: the press
@@ -538,7 +543,7 @@ func (l *ListElement[T, K]) choosePress(r *vrow[T, K], i int, ev PointerEvent) {
 	if l.editors != nil {
 		l.pressEdit(r, ev, reactive.Untrack(func() bool { return l.ch.chosen(r.key) }))
 	}
-	l.ch.click(i, ev.Mods)
+	l.ch.click(i, l.clickMods(r.item, ev))
 	if ev.Clicks == 2 && l.ch.activate != nil {
 		l.ch.activate(i)
 	}
@@ -738,6 +743,38 @@ func (l *ListElement[T, K]) SelectMany(set *Set[K]) *ListElement[T, K] {
 func (l *ListElement[T, K]) MenuKeepsSelection() *ListElement[T, K] {
 	l.ch.keepOnMenu = true
 	return l
+}
+
+// Toggles makes a click on a row of a list choosing several rows
+// (SelectMany) take it into the choice or out of it, as a Cmd-click
+// (Ctrl-click on Linux and Windows) does, with no key held, as a list
+// whose rows have check boxes does. Shift-clicks still extend the choice.
+func (l *ListElement[T, K]) Toggles() *ListElement[T, K] {
+	l.toggles = true
+	return l
+}
+
+// ToggleAt makes a click on a row toggle it as Toggles does only where fn
+// reports true, given the row's item and where the click is in the row's
+// box: on a check box drawn at the row's start, while a click past it
+// chooses the row alone.
+//
+//	ui.List(files, key, row).SelectMany(chosen).ToggleAt(func(f File, at ui.Point) bool {
+//		return at.X < 32
+//	})
+func (l *ListElement[T, K]) ToggleAt(fn func(item T, at Point) bool) *ListElement[T, K] {
+	l.toggleAt = fn
+	return l
+}
+
+// clickMods returns the modifiers a click on the row of item at (x, y)
+// in its box chooses with: Cmd's too where the row toggles.
+func (l *ListElement[T, K]) clickMods(item T, ev PointerEvent) Modifiers {
+	mods := ev.Mods
+	if l.ch.set != nil && mods&Shift == 0 && (l.toggles || l.toggleAt != nil && l.toggleAt(item, Point{ev.X, ev.Y})) {
+		mods |= Cmd
+	}
+	return mods
 }
 
 // ExtendTo chooses the rows from the one Shift extends from to row i, as

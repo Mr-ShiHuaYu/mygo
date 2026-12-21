@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 func TestDiffParallelChunks(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
-	// Large enough (>512 KiB) to exercise parallel chunking and chunk-boundary stitching.
+	// Large enough for multiple chunks, including a move across their boundary.
 	const n = 1500 << 10
 	old := make([]byte, n)
 	for i := range old {
@@ -27,7 +28,14 @@ func TestDiffParallelChunks(t *testing.T) {
 		ins[i] = byte(r.Uint32())
 	}
 	newB = slices.Concat(newB[600<<10:900<<10], ins, newB[:600<<10], newB[910<<10:])
+	previous := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previous)
+	serial := Diff(old, newB)
+	runtime.GOMAXPROCS(2)
 	patch := Diff(old, newB)
+	if !bytes.Equal(serial, patch) {
+		t.Fatal("patch changed with GOMAXPROCS")
+	}
 	var out bytes.Buffer
 	if err := Patch(&out, int64(len(newB)), bytes.NewReader(old), int64(len(old)), bytes.NewReader(patch), int64(len(patch))); err != nil {
 		t.Fatalf("Patch failed: %v", err)
@@ -66,23 +74,6 @@ func TestDiffShortMatches(t *testing.T) {
 	}
 	if len(patch) > len(newB)*3/4 {
 		t.Errorf("the patch of %d bytes of 14-byte matches took %d bytes", len(newB), len(patch))
-	}
-}
-
-func TestDeflateLimit(t *testing.T) {
-	// Highly compressible input beats a generous limit.
-	zeros := make([]byte, 256<<10)
-	if got, ok := deflateLimit(zeros, 4096); !ok || len(got) >= 4096 {
-		t.Fatalf("deflateLimit(zeros, 4096) = (%d bytes, %v), want smaller", len(got), ok)
-	}
-	// Incompressible input aborts early when limit is small.
-	r := rand.New(rand.NewPCG(9, 10))
-	incomp := make([]byte, 512<<10)
-	for i := range incomp {
-		incomp[i] = byte(r.Uint32())
-	}
-	if _, ok := deflateLimit(incomp, 64<<10); ok {
-		t.Fatal("deflateLimit accepted incompressible data under small limit")
 	}
 }
 
@@ -188,6 +179,7 @@ func BenchmarkDiff(b *testing.B) {
 	for b.Loop() {
 		patch := Diff(old, new)
 		b.ReportMetric(float64(len(patch)), "patch-bytes")
-		b.ReportMetric(float64(len(deflate(new))), "file-bytes")
 	}
+	whole, _ := (&targetFile{data: new}).deflatedSmaller(0)
+	b.ReportMetric(float64(len(whole)), "file-bytes")
 }

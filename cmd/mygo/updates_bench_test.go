@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,14 +47,7 @@ func BenchmarkWriteDeltas(b *testing.B) {
 			x ^= x << 13
 			x ^= x >> 7
 			x ^= x << 17
-			base[i+0] = byte(x)
-			base[i+1] = byte(x >> 8)
-			base[i+2] = byte(x >> 16)
-			base[i+3] = byte(x >> 24)
-			base[i+4] = byte(x >> 32)
-			base[i+5] = byte(x >> 40)
-			base[i+6] = byte(x >> 48)
-			base[i+7] = byte(x >> 56)
+			binary.LittleEndian.PutUint64(base[i:], x)
 		}
 		bins[0] = base
 		for v := 1; v < 4; v++ {
@@ -165,44 +159,38 @@ func BenchmarkWriteDeltas(b *testing.B) {
 		con.mu.Unlock()
 	})
 
-	var (
-		totalDeltaBytes int64
-		lastManifest    update.Manifest
-		lastFiles       []string
-	)
-	b.ResetTimer()
+	var last []update.Delta
+	var files []string
 	for b.Loop() {
-		for _, f := range lastFiles {
-			os.Remove(f)
+		for _, f := range files {
+			if err := os.Remove(f); err != nil {
+				b.Fatal(err)
+			}
 		}
-		lastFiles = nil
-		stage := newStageBase
 		m := update.Manifest{Version: c.Version, Size: newArcSize}
-		files, err := writeDeltas(c, key, stage, "darwin-arm64", entries, &m, 3)
+		files, err = writeDeltas(c, key, newStageBase, "darwin-arm64", entries, &m, 3)
 		if err != nil {
 			b.Fatal(err)
 		}
 		if len(m.Deltas) != 3 {
 			b.Fatalf("got %d deltas, want 3", len(m.Deltas))
 		}
-		totalDeltaBytes = 0
-		for _, d := range m.Deltas {
-			totalDeltaBytes += d.Size
+		// The same key signs the digest on every iteration. Check that
+		// scheduling never changes a delta or its place in the manifest.
+		for i, d := range m.Deltas {
+			if d.From != archives[i].Version || last != nil && d.Signature != last[i].Signature {
+				b.Fatalf("delta %d from %s changed between runs or is out of order", i, d.From)
+			}
 		}
-		lastManifest = m
-		lastFiles = files
+		last = m.Deltas
 	}
-	b.StopTimer()
-	defer func() {
-		for _, f := range lastFiles {
-			os.Remove(f)
-		}
-	}()
-	// Verify every generated delta applies cleanly and reproduces v1.4.0 byte-for-byte.
-	vIdxByVersion := map[string]int{"1.1.0": 0, "1.2.0": 1, "1.3.0": 2}
-	for _, d := range lastManifest.Deltas {
+
+	// Apply the last set outside the timed loop.
+	var totalDeltaBytes int64
+	for i, d := range last {
+		totalDeltaBytes += d.Size
 		oldDir := filepath.Join(b.TempDir(), "old-"+d.From)
-		writeApp(oldDir, vIdxByVersion[d.From])
+		writeApp(oldDir, 2-i)
 		f, err := os.Open(filepath.Join(newStageBase, filepath.Base(d.URL)))
 		if err != nil {
 			b.Fatal(err)
