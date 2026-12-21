@@ -36,6 +36,8 @@ func View(view func()) *Content { return &Content{view: view, software: !gpuAvai
 
 // RegisterFont adds a TrueType or OpenType font, or collection, that text
 // can use as s.Font family. An empty family keeps the font's own name.
+// Text reads data in place for as long as the app runs: don't change it
+// afterwards.
 func RegisterFont(data []byte, family string) error {
 	return text.RegisterAppFont(data, family)
 }
@@ -778,6 +780,8 @@ func (h *windowHost) present(s *scene.Scene) {
 		}
 		return
 	}
+	// Moving layers on whole pixels: copied, not resampled, every frame.
+	h.soft.Snap = true
 	damage := h.soft.Render(s)
 	m := &h.soft.Image
 	if d, ok := h.conn.Surface.(platform.DamageSurface); ok {
