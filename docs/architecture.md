@@ -2644,7 +2644,10 @@ as in Tauri:
   an older mygo is not, as `buildDMG` stapled the app after copying it
   into the image.
   Patches are bsdiff's
-  (`bsdiff.go`, with the qsufsort suffix array of `suffix.go`), their
+  (`bsdiff.go`, with a hash index of the 8 bytes at every position of the
+  old file, matching chunks of the new one in parallel; `mygo build` reads
+  the new app once, unpacks earlier archives in memory and makes its
+  deltas at once), their
   three streams compressed apart so that they are read from the delta
   file in place. `Update.Install` takes the delta whose `from` is the
   running version, makes the new app next to the old one through
@@ -3602,11 +3605,21 @@ closed window is retained.
   AT-SPI, from a connection of their own to the accessibility bus, as
   Orca does.
   An element may add nodes of its own inside its node
-  (`AccessChildren`, internal to the module as `Access` is), after its
-  node and before the elements inside it, as the lines of a diff, built
-  only with the tree: their IDs are no element's, so actions on them do
-  nothing, and `Tester` reads their roles from the node's
-  (`roleOfNode`). A text field says where its lines in view are
+  (`Element.AccessChildren`, public: `ui.AccessChild` is a key, a role,
+  a label, a value, a description and a box relative to the element),
+  after its node and before the elements inside it, as the lines of a
+  diff, built only with the tree: their IDs mix the element's with the
+  child's key (`childAccessID`, the high bit set, as no element's), so
+  actions on them do nothing. A widget keeping its own text tells it
+  with `Element.AccessText` (`ui.AccessText`: value, selection in
+  runes, placeholder, runs, line boxes relative to the element), which
+  `ui/editor` and `ui/richtext` use too; both convert at the boundary to
+  `platform.AccessNode`, which stays internal (it is the backends' wire
+  format: parent indices, IDs, actions, web views). Inside `ui`, widgets
+  describe their node with the unexported `Element.access`; the module's
+  own tests reach the node through `internal/uihook` (`Access`,
+  `AccessTree`), and apps' tests read `Tester.AccessAll`. A text field
+  says where its lines in view are
   (`AccessNode.LineBoxes`, by their index in `Value`), from which
   `platform.RangeBounds` finds where a range of UTF-16 units shows;
   lines end after their line feeds, as `platform.LineOfUnit` and
@@ -4482,7 +4495,7 @@ closed window is retained.
   - *Subpackages* (`ui/editor`, `ui/richtext`, `ui/markdown`, `ui/syntax`,
     `ui/chart`, `ui/command`, `ui/mobile`, `ui/video`, `ui/shader`): built on
     `ui`'s public API and minimal opt-in hooks (`Element.Measure`, `Placer`,
-    `TextClient`/`TextInputClient`, `Element.Access`/`AccessChildren`,
+    `TextClient`/`TextInputClient`, `Element.AccessText`/`AccessChildren`,
     `Element.Effect`). `ui/editor` (and `internal/diff`) uses `Placer` to
     materialize only visible line rows over `internal/rope` with incremental
     `ui/syntax` highlighting and translated scroll replay; `ui/richtext` lays
@@ -4910,17 +4923,21 @@ closed window is retained.
   into a color atlas, and subpixel glyphs, the coverage of each pixel's
   red, green and blue, into the color atlas as well. Text looks as each
   platform's own toolkit draws it, pixel for pixel, which tests against
-  AppKit, Direct2D and GTK 3 labels showed:
+  AppKit, Direct2D and GTK 3 labels showed (on Linux, with the options
+  GTK 4 gives its labels, below):
   - *Placement.* `System.Glyph` takes a glyph's pen position and places
     it as the engine does: Core Graphics' subpixel quantization, which
     AppKit leaves on, at `min(5, ⌈100/(3·px)⌉)` positions a pixel for
     glyphs of `px` pixels an em, left of the pen; DirectWrite's six
     positions a pixel for ClearType, eight in natural, four in natural
     symmetric and two in downsampled rendering, whole pixels in GDI and
-    aliased rendering, the nearest to the pen; GTK's whole pixels, as Pango rounds glyph
+    aliased rendering, the nearest to the pen; GTK 4's four positions a
+    pixel, the nearest to the pen, as GSK draws hinted glyphs, or whole
+    pixels where metrics are hinted, as Pango then rounds glyph
     positions. `System.Baseline` snaps baselines likewise: down to the
     next pixel on macOS (Core Graphics floors in its y-up space),
-    to the nearest on Windows, up on Linux. A glyph off its line's
+    to the nearest on Windows and on Linux, as GSK rounds where it draws
+    glyphs, but up where metrics are hinted, as GTK 3. A glyph off its line's
     baseline (`Glyph.Y`), as a mark that shaping puts above or below its
     base (OpenType's mark positioning) or a span's glyphs that
     `BaselineShift` moves, sits on a baseline of its own, snapped alike.
@@ -4950,12 +4967,19 @@ closed window is retained.
     (`scene.TextParams`, Windows Terminal's reproduction of Direct2D's
     shaders), and half again as much contrast for the families Direct2D
     finds too thin for antialiasing, such as Courier New.
-  - *Linux.* Pango takes GTK's font options, which package ui reads from
-    `gtk-xft-*` (`platform.Theme.FontRendering`, given to
-    `System.SetFontRendering` with the interface font): the desktop's
-    antialiasing, subpixel order and hint style, with metrics hinted to
-    whole pixels and glyph positions rounded, as a GTK 3 label has them.
-    Subpixel antialiasing draws subpixel glyphs.
+  - *Linux.* Pango takes the font options GTK 4 gives its labels, which
+    package ui reads from GTK's settings (`platform.Theme.FontRendering`,
+    given to `System.SetFontRendering` with the interface font). Where
+    `gtk-font-rendering` is automatic, GTK's default since 4.16, they are
+    grayscale antialiasing, slight hinting and unhinted metrics with glyph
+    positions left fractional, so text measures in fractions of a DIP as
+    on the other platforms (#4137); where it is manual, and on GTK 4.14,
+    they are the desktop's `gtk-xft-*` antialiasing, subpixel order and
+    hint style, with metrics hinted to whole pixels and glyph positions
+    rounded as `gtk-hint-font-metrics` says (GTK 4.14 hints them at scale
+    1), as a GTK 3 label has them. Without GTK's settings (a `ui.Tester`),
+    text takes the automatic options. Subpixel antialiasing draws subpixel
+    glyphs.
   - *Decorations.* `System.Decorate` places underlines and strikethroughs
     as the platform does: Core Text's own geometry for AppKit, snapped in
     points, an underline as low and thick as the fonts under it want,
@@ -4965,8 +4989,10 @@ closed window is retained.
     point; Direct2D's, an underline at the font's offset rounded to whole
     pixels from the snapped baseline, a strikethrough from the baseline as
     laid out, with edges where its eight samples across and down a pixel
-    put them; GTK's, at Pango's metrics in whole pixels, the underline
-    along a run's ink and advances, the strikethrough along its ink.
+    put them; GTK's, at Pango's metrics rounded to whole pixels, as GSK
+    fills the rectangles PangoRenderer gives it, the underline along a
+    run's ink and advances, the strikethrough along its ink; dotted
+    underlines' dots on whole pixels.
     `LineStyle` overrides the font: a thickness (`DecorationThickness`)
     around the line's middle, and an underline's offset
     (`UnderlineOffset`, CSS's `text-underline-offset`), its top that many
@@ -5862,7 +5888,7 @@ closed window is retained.
   an in-memory `testHost` with a virtual clock that moves only via `Advance`
   (or `Frame`, which steps 16 ms after running posted work and due timers),
   never wall-clock time. It drives pointer, keyboard, text, IME composition,
-  scroll, menu, command, drag/drop, and touch events, reads `Access()`, and
+  scroll, menu, command, drag/drop, and touch events, reads `AccessAll()`, and
   renders frames on the CPU via `Image()`. Because tests check work by counts
   rather than durations, `Tester.Stats()` returns `ui.Stats` (`Frames`,
   `Made`, `Measured`, `Arranged`, `Shaped`, `Painted`, `Reused`, `Moved`,
@@ -6313,12 +6339,15 @@ make it work, and phones a fourth:
   an `Assets.car`, as it is or compiled from an Icon Composer `.icon` by
   `xcrun actool`), signed with
   `macos.signingIdentity` (hardened runtime and timestamp for real
-  identities, ad hoc by default). The prebuilt app extensions of
-  `macos.extensions` go in `Contents/PlugIns` (`macos_extensions.go`)
-  once their identifiers start with the app's, and keep the entitlements
-  they were signed with, as macOS loads them only in the App Sandbox:
-  `appCodesigning` signs each item of `Contents/PlugIns` with `--deep`
-  and `--preserve-metadata=entitlements`, then the app without `--deep`,
+  identities, ad hoc by default). The prebuilt extensions of
+  `macos.extensions` go in `Contents/PlugIns` (an `.appex`) or
+  `Contents/Library/SystemExtensions` (a `.systemextension`)
+  (`macos_extensions.go`) once their identifiers start with the app's,
+  and keep the entitlements they were signed with, as macOS loads an app
+  extension only in the App Sandbox and a system extension only with what
+  its profile grants: `appCodesigning` signs each item of both folders
+  with `--deep` and `--preserve-metadata=entitlements`, then the app
+  without `--deep`,
   which would give them, and the code `signNestedCode` signed in
   `Contents/Frameworks`, the app's entitlements. `mygo dev` leaves them
   out (`devConfig`). `darwin/universal` combines both
@@ -7059,6 +7088,7 @@ fails the publish job with a 404, and the packages after it still go out.
 | `Page.GPUProcessID` | WebKit's GPU process, which plays the page's sound, `-[WKWebView _gpuProcessIdentifier]` (private, looked up with `respondsToSelector:`); 0 until WebKit starts it | 0: WebKitGTK has no API for it | the GPU process of the environment, the `COREWEBVIEW2_PROCESS_KIND_GPU` entry of `ICoreWebView2Environment8`'s `GetProcessInfos`, queried for each call; 0 on runtimes without it |
 | a page's sound (`IsAudible`, `SetAudioMuted`) | private `-[WKWebView _isPlayingAudio]`, key-value observed, and `_mediaMutedState` / `_setPageMuted:` with the `_WKMediaAudioMuted` bit, the capture bits kept; looked up with `respondsToSelector:`, not audible and not muted where WebKit doesn't answer | `webkit_web_view_is_playing_audio` and `notify::is-playing-audio`; `webkit_web_view_set_is_muted` / `get_is_muted` (2.30+, bound when present) | `ICoreWebView2_8`'s `IsDocumentPlayingAudio`, `IsDocumentPlayingAudioChanged` and `IsMuted`, queried for each call; a mute set before the web view is made is put in `setUp`, before its first navigation |
 | `BackgroundThrottling: ThrottlingOff` | `inactiveSchedulingPolicy` `WKInactiveSchedulingPolicyNone` (macOS 14+) and the private `_hiddenPageDOMTimerThrottlingEnabled`, `_hiddenPageCSSAnimationSuspensionEnabled`, `_pageVisibilityBasedProcessSuppressionEnabled` off, on a copy of the preferences when `window.open()` handed over the opener's; the private `-[WKWebView _setWindowOcclusionDetectionEnabled:NO]`; all looked up with `respondsToSelector:` | the web view's settings' `HiddenPageDOMTimerThrottling` and `HiddenPageCSSAnimationSuspension` features off (`webkit_settings_set_feature_enabled`, 2.42+, bound on first use); hidden and minimized pages still stop drawing | `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` in the environment options' `AdditionalBrowserArguments` when the page that starts the environment asks (later ones are logged); an embedded web view's controller still goes invisible with its host, which takes its page off the desktop |
+| `PageOptions.HighRefreshRate` | disables WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled` on `WKPreferences` before creating the `WKWebView`, through the private `+[WKPreferences _features]` / `-[WKPreferences _setEnabled:forFeature:]` (or `_experimentalFeatures` on older macOS), looked up with `respondsToSelector:` and omitted in `mygo_appstore` builds; copied on `window.open()` so children don't mutate the opener's preferences, and never called unless a page opts in | disables WebKitGTK's `PreferPageRenderingUpdatesNear60FPS` feature (`webkit_settings_set_feature_enabled`, 2.42+, bound on first use) | none: WebView2 already follows the display's refresh rate |
 | a page's capture (`CaptureState`, `SetCaptureState`) | `WKWebView`'s `cameraCaptureState` and `microphoneCaptureState` (macOS 12+) and private `_displayCaptureState` (macOS 13+), key-value observed, and their setters `set…CaptureState:completionHandler:` (nil handler), looked up with `respondsToSelector:`; `SetAudioMuted`'s `_setPageMuted:` has one bit for the camera and the microphone, so with only one of them muted the other is unmuted again after it | `webkit_web_view_get_camera_capture_state` and its microphone and display siblings with their `notify::` signals and setters (2.34+, bound when present); `webkit_web_view_set_is_muted` drops the capture mutes, which `SetAudioMuted` sets again | none: `CaptureNone`, setting does nothing |
 | `Autoplay: AutoplayAllow` | `WKWebViewConfiguration`'s `mediaTypesRequiringUserActionForPlayback` `WKAudiovisualMediaTypeNone`; a `window.open()` window that doesn't ask gets the default of a new configuration back on the opener's copy | `webkit_policy_decision_use_with_policies` on every main-frame navigation, with `webkit_website_policies_new_with_policies` `autoplay` `WEBKIT_AUTOPLAY_ALLOW` (2.30+, bound when present; its variadic name/value pairs bound for one pair, as `g_object_set`): WebKitGTK decides autoplay from the navigation's policies, `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND` by default, which `media-playback-requires-user-gesture` (off by default) does not lift | `--autoplay-policy=no-user-gesture-required` in the environment options' `AdditionalBrowserArguments` when the page that starts the environment asks (later ones are logged); then every page plays without a gesture |
 | idle pages (`SetMemoryTarget`, `Suspend`, `Resume`) | none: the target does nothing, `Suspend` reports `ErrUnsupported` | none, as on macOS | `ICoreWebView2_19`'s `put_MemoryUsageTargetLevel`, applied once the web view is made; `ICoreWebView2_3`'s `TrySuspend`, `Resume` and `get_IsSuspended`, queried for each call (`ErrUnsupported` on older runtimes). `TrySuspend` needs an invisible controller, which a window's page keeps even hidden: `Suspend` makes it invisible while the window (or a web view's host) is hidden, and `WM_SHOWWINDOW`, `Resume` or a failed suspension make it visible again, which resumes the page |

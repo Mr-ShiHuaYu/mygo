@@ -92,6 +92,13 @@ func (r *vrow[T, K]) selected() bool {
 	return r.v.selected(r.key)
 }
 
+func (r *vrow[T, K]) focused() bool {
+	if r.v.focused == nil {
+		return false
+	}
+	return r.v.focused(r.key)
+}
+
 func (r *vrow[T, K]) element() Element {
 	return Element{c: r.v.c, id: r.node, gen: r.v.e.n(r.node).gen}
 }
@@ -124,8 +131,9 @@ type virtual[T any, K comparable] struct {
 	// sized, when set, is told of the width of the view before the rows
 	// are placed, as GridView fits its columns to it.
 	sized func(w float32)
-	// selected reports whether the row of a key is chosen, following it.
-	selected func(K) bool
+	// selected reports whether the row of a key is chosen, and focused
+	// whether it is the one the keys are on, with the focus, following it.
+	selected, focused func(K) bool
 	// move, when set, glides rows to their places as the items change
 	// (ListElement.MoveAnimation).
 	move *Animation
@@ -164,6 +172,9 @@ type virtual[T any, K comparable] struct {
 	// wantH high, rather than the row (reveal).
 	wantPart     bool
 	wantY, wantH float32
+	// wantEnd says want is the last row, whichever it is as the rows are
+	// placed: rows added after ScrollToEnd included.
+	wantEnd bool
 	// wantFrames counts re-aims of a capped walk: while estimates stood
 	// in for measured rows, the want stays pending for the next layout.
 	wantFrames int
@@ -615,7 +626,7 @@ func (v *virtual[T, K]) landed() {
 // little scrolling as shows it.
 func (v *virtual[T, K]) show(i int, align style.Alignment) {
 	v.takeOver()
-	v.want, v.wantAlign, v.wantPart, v.wantFrames = i, align, false, 0
+	v.want, v.wantAlign, v.wantPart, v.wantFrames, v.wantEnd = i, align, false, 0, false
 	v.e.mark(v.id, dirtyWindow|dirtyPaint|dirtyAccess)
 }
 
@@ -1116,6 +1127,13 @@ func (v *virtual[T, K]) layout(full bool) {
 		v.anchor, v.off = 0, 0
 	} else {
 		v.anchor = max(0, min(v.anchor, v.n-1))
+	}
+	if v.wantEnd {
+		// The end as the items are now, which may have grown since.
+		v.wantEnd = false
+		if v.want >= 0 && !v.wantPart {
+			v.want = v.n - 1
+		}
 	}
 	// Scrolled up past the anchor: the rows above, measured as they come,
 	// so that the rows in view move by as much as the wheel did.
@@ -1843,6 +1861,49 @@ type choice[K comparable] struct {
 	// typed is what was typed to choose an item, as of when.
 	typed   string
 	typedAt int64
+	// What tells a row whether the keys are on it while the collection
+	// has the keyboard focus (ListRow.Focused), made as a row first asks:
+	// hasFocus whether it has the focus, focusSig the same, keyRow which
+	// row the keys are on, and led whether they are on one yet, as they
+	// are not before they first move in a collection choosing several
+	// without a row the app gave. They belong to scope, the collection's
+	// owner, not to the row that asked.
+	scope    *reactive.Owner
+	hasFocus bool
+	focusSig *reactive.Signal[bool]
+	keyRow   *reactive.Selector[K]
+	led      *reactive.Signal[bool]
+}
+
+// focusIn tells the choice whether its collection has the keyboard focus.
+func (ch *choice[K]) focusIn(on bool) {
+	ch.hasFocus = on
+	if ch.focusSig != nil {
+		ch.focusSig.Set(on)
+	}
+}
+
+// focused reports whether the keys are on the item of key k while the
+// collection has the keyboard focus, following it.
+func (ch *choice[K]) focused(k K) bool {
+	if ch.sel == nil {
+		return false
+	}
+	if ch.keyRow == nil {
+		ch.scope.Within(func() {
+			ch.keyRow = reactive.NewSelector[K](ch.sel)
+			if ch.led == nil {
+				ch.led = reactive.NewSignal(ch.ok)
+			}
+			if ch.focusSig == nil {
+				ch.focusSig = reactive.NewSignal(ch.hasFocus)
+			}
+		})
+	}
+	if !ch.keyRow.Is(k) || !ch.appSel && !ch.led.Get() {
+		return false
+	}
+	return ch.focusSig.Get()
 }
 
 // chosen reports whether the item of key k is chosen, following it.
@@ -1901,6 +1962,9 @@ func (ch *choice[K]) cursor() (int, bool) {
 func (ch *choice[K]) lead(i int, pivot bool) {
 	k := ch.key(i)
 	ch.at, ch.atKey, ch.ok = i, k, true
+	if ch.led != nil {
+		ch.led.Set(true)
+	}
 	if ch.sel != nil {
 		if ch.set == nil && ch.sel.Peek() != k {
 			// The choice, not only where the keys move from.

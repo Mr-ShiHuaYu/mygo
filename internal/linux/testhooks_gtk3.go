@@ -18,6 +18,7 @@ var TestActivateMenuItem = linuxgtk3.TestActivateMenuItem
 var TestActivateTray = linuxgtk3.TestActivateTray
 var TestAddUserCSS = linuxgtk3.TestAddUserCSS
 var TestBackgroundThrottlingOff = linuxgtk3.TestBackgroundThrottlingOff
+var TestHighRefreshRate = linuxgtk3.TestHighRefreshRate
 var TestCancelDataDrag = linuxgtk3.TestCancelDataDrag
 var TestChoosePageMenuItem = linuxgtk3.TestChoosePageMenuItem
 var TestChoosePopupItem = linuxgtk3.TestChoosePopupItem

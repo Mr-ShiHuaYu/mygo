@@ -31,6 +31,11 @@ Each row receives a `ui.ListRow` with:
   items come and go above it);
 - `r.Selected()` — whether the row is chosen (a binding reading it follows
   only that row);
+- `r.Focused()` — whether the keys are on the row while the list has the
+  keyboard focus, for a row that draws its own focus ring: the row the arrow
+  keys move from, which is the chosen row with `Select` and any row with
+  `SelectMany`; a list choosing no rows has none (a binding reading it
+  follows it);
 - `r.Element()` — the row's element, to attach handlers such as `ContextMenu`
   or a `Label`.
 
@@ -198,8 +203,9 @@ desktop asks for less motion the end shows at once.
 
 - `list.AtEnd()` reports whether the list showed its end in its last
   frame; a binding reading it follows it.
-- `list.ScrollToEnd()` scrolls to the end, which a list with `FollowEnd`
-  follows again.
+- `list.ScrollToEnd()` scrolls to the end as the rows are next placed, rows
+  added after the call (in the same handler) included; a list with
+  `FollowEnd` follows it again.
 - `list.HoldPlace()` keeps the list where it is in its next layout rather
   than following the end, as a fold opening in the last message does, for
   the line clicked to stay under the pointer; it follows again once it

@@ -62,6 +62,7 @@ type ListRow struct{ r rowHandle }
 type rowHandle interface {
 	index() int
 	selected() bool
+	focused() bool
 	element() Element
 }
 
@@ -72,6 +73,13 @@ func (r ListRow) Index() int { return r.r.index() }
 // Selected reports whether the row is chosen, and a binding reading it
 // follows that alone.
 func (r ListRow) Selected() bool { return r.r.selected() }
+
+// Focused reports whether the keys are on the row while the list has the
+// keyboard focus, as a row draws its own focus ring: the row the arrows
+// move from, which is the chosen one in a list choosing one (Select), and
+// may be any in a list choosing several (SelectMany). A list choosing no
+// rows has none. A binding reading it follows it.
+func (r ListRow) Focused() bool { return r.r.focused() }
 
 // Element returns the row's element, to give it handlers or a label.
 // Style the rows with the list's RowStyle: the style of a chosen row is
@@ -271,6 +279,7 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 	l.ch = &choice[K]{
 		e:     c.e,
 		owner: el.id,
+		scope: v.owner,
 		count: func() int { return len(l.items) },
 		key:   func(i int) K { return key(l.items[i]) },
 		gen:   func() uint32 { return v.gen },
@@ -280,7 +289,7 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 		},
 	}
 	l.ch.step = stepList(l.ch.count, v.page)
-	v.selected = l.ch.chosen
+	v.selected, v.focused = l.ch.chosen, l.ch.focused
 	v.cursor = l.ch.cursor
 	v.choose = func(i int) bool {
 		if v.header != nil && v.header(i) || l.ch.sel == nil && l.ch.set == nil {
@@ -325,7 +334,10 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 	}
 	// The accent stays while the focus is in a row, or in a menu opened
 	// from one.
-	c.e.followFocusOwned(el.id, func(on bool) { l.focus.Set(on || l.keep) })
+	c.e.followFocusOwned(el.id, func(on bool) {
+		l.ch.focusIn(on)
+		l.focus.Set(on || l.keep)
+	})
 	el.OnKey(func(k KeyEvent) bool {
 		if c.e.focused != el.id && c.e.editor() != nil {
 			return false
@@ -685,7 +697,7 @@ func (l *ListElement[T, K]) RowLabel(fn func(T) string) *ListElement[T, K] {
 // may set too: a key no row has chooses none. With SelectMany, it is the
 // row the keys move from and Shift chooses from.
 func (l *ListElement[T, K]) Select(sel *Signal[K]) *ListElement[T, K] {
-	l.ch.sel, l.ch.appSel = sel, true
+	l.ch.sel, l.ch.appSel, l.ch.keyRow = sel, true, nil
 	if l.ch.set == nil {
 		l.ch.selector = NewSelector[K](sel)
 	}
@@ -900,8 +912,9 @@ func (l *ListElement[T, K]) AtEnd() bool {
 	return v.atEndSig.Get()
 }
 
-// ScrollToEnd scrolls the list to its end, which a list with FollowEnd
-// follows again.
+// ScrollToEnd scrolls the list to its end, as the rows are next placed:
+// rows added after the call, as in the handler that adds a message, are
+// included. A list with FollowEnd follows it again.
 func (l *ListElement[T, K]) ScrollToEnd() {
 	if !l.Valid() || l.v.n == 0 {
 		return
@@ -909,6 +922,8 @@ func (l *ListElement[T, K]) ScrollToEnd() {
 	v := l.v
 	v.following, v.lagFrom = true, 0
 	v.show(v.n-1, style.End)
+	// The end as the rows are next placed, rows added since included.
+	v.wantEnd = true
 }
 
 // Header says which items head sections: the header of the section at the

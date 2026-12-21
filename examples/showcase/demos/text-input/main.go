@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/text"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -240,7 +239,6 @@ func (f *field) view() {
 		ui.Text("Application-owned text input").Style(title)
 		ui.Text("Click, type, compose with your input method, select with Shift, and use the Edit menu.").Style(muted)
 		f.el = ui.Box().Style(box).Label("Custom text field").Role(ui.RoleTextField).
-			Access(func(n *platform.AccessNode) { n.Value = f.text }).
 			TextInputClient(f).OnKey(f.key).OnPointer(f.pointer).Draw(f.draw)
 		f.el.Focus()
 		ui.Text(func() string { return fmt.Sprintf("%d characters", utf8.RuneCountInString(f.value.Get())) }).Style(muted)
@@ -260,4 +258,3 @@ func (f *field) draw(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X + pad + x, Y: r.Y + pad + y, W: 1.5, H: h}, t.Accent, 0)
 	}
 }
-
