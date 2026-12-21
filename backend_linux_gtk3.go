@@ -29,6 +29,10 @@ func linkMenuIcons() { linuxgtk3.LinkMenuIcons() }
 
 func linkContextMenus() { linuxgtk3.LinkContextMenus() }
 
+// GTK3 backend has no page file chooser interception (WebKitGTK 2.28);
+// the pages fall back to the system file picker.
+func linkFileChoosers() {}
+
 func linkDMABUFProbe() { linuxgtk3.LinkDMABUFProbe() }
 
 func linkTrays() { linuxgtk3.LinkTrays() }
