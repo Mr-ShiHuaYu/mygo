@@ -200,10 +200,7 @@ func Compare(a, b string) int { return version.Compare(a, b) }
 // Windows (whose FileInfo carries 0666, which extracted files would keep),
 // and mode as on disk otherwise.
 func archiveFileMode(rel string, mode fs.FileMode, executables []string) fs.FileMode {
-	if len(executables) == 0 {
-		return mode
-	}
-	if slices.Contains(executables, rel) {
+	if len(executables) > 0 && slices.Contains(executables, rel) {
 		return 0o755
 	}
 	if runtime.GOOS == "windows" {
@@ -249,15 +246,13 @@ func WriteArchive(w io.Writer, dir string, entries []string, executables ...stri
 			if d.IsDir() {
 				hdr.Name += "/"
 			}
-			if len(executables) > 0 {
-				switch {
-				case info.Mode().IsRegular():
-					if m := archiveFileMode(filepath.ToSlash(rel), info.Mode().Perm(), executables); m != info.Mode().Perm() {
-						hdr.Mode = int64(m)
-					}
-				case runtime.GOOS == "windows" && d.IsDir():
-					hdr.Mode = 0o755
+			switch {
+			case info.Mode().IsRegular():
+				if m := archiveFileMode(filepath.ToSlash(rel), info.Mode().Perm(), executables); m != info.Mode().Perm() {
+					hdr.Mode = int64(m)
 				}
+			case runtime.GOOS == "windows" && d.IsDir():
+				hdr.Mode = 0o755
 			}
 			hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", ""
 			if err := tw.WriteHeader(hdr); err != nil {
