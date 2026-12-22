@@ -50,7 +50,8 @@ Along the axis a parent scrolls, its content box has no size, so
 content's width. A minimum in percent is of what the parent shows, its
 scrollport, instead: `s.MinWidth(s.Fill)` makes the element at least as
 wide as the scrollport and wider as its content needs, as CSS's
-`min-width: 100%` (see [Scroll view](scroll.md)).
+`min-width: 100%`, and a maximum in percent is of the scrollport too
+(see [Scroll view](scroll.md)).
 
 ```go
 var card = s.Of(
