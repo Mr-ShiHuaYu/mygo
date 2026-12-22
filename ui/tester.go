@@ -456,6 +456,14 @@ func (t *Tester) Advance(d time.Duration) {
 	t.Frame()
 }
 
+// Now returns the Tester's clock: the time Context.Now gives the view
+// and its handlers, and timers (Context.After) run by, which only the
+// Tester's steps move. It starts at TesterOptions.Now, by default
+// time.Unix(1_000_000, 0), decades away from time.Now: a test that hands
+// code a time hands it tt.Now(), never time.Now(), whose difference with
+// the Tester's would be decades.
+func (t *Tester) Now() time.Time { return t.now }
+
 // due returns when the next frame is due: the next refresh if one was
 // asked for, else the first timer's time.
 func (t *Tester) due() (time.Time, bool) {
@@ -963,8 +971,9 @@ func (t *Tester) Close() {
 // Texts returns the texts the window shows and the labels of its
 // elements (Element.Label), in tree order, an element's label before
 // what it shows. A label naming an element by what it shows, as a
-// button's, is its text alone, and a text input's placeholder is none
-// of them.
+// button's, is its text alone. What a text input or text area holds,
+// typed or set, is one text (a password's as its bullets), and its
+// placeholder is none of them.
 func (t *Tester) Texts() []string {
 	var out []string
 	e := t.e
@@ -974,8 +983,15 @@ func (t *Tester) Texts() []string {
 		if n.flags&(flagHidden|flagExiting) != 0 {
 			return
 		}
-		if x := e.ext[id]; x != nil && x.label != "" && !t.labelShown(id, x) {
-			out = append(out, x.label)
+		if x := e.ext[id]; x != nil {
+			if x.label != "" && !t.labelShown(id, x) {
+				out = append(out, x.label)
+			}
+			if ed, ok := x.widget.(*textEdit); ok {
+				if s := ed.shown(); s != "" {
+					out = append(out, s)
+				}
+			}
 		}
 		if n.kind == kindText {
 			out = append(out, e.texts[id])
