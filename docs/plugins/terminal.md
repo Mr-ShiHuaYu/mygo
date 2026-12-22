@@ -707,6 +707,32 @@ The terminal's methods are safe from any goroutine:
   keeps a session's screen for the windows that attach to it.
 - `Close` hangs up the program, which gets SIGHUP, and frees the terminal.
 
+## Selection overlays
+
+`Terminal.Selection()` reads the text that Copy would use without copying it.
+Its `End` is the selection's moving endpoint cell in DIPs relative to the
+terminal view, including its padding. It follows the active end in a reversed
+drag too, and is empty when the end is offscreen or the view is not mounted.
+
+Use `Options.OnSelectionChange` to update an application-owned overlay while
+the view is mounted. The callback reports whether a selection exists, its
+geometry and pointer state, not its text. It sends a zero state when the
+selection disappears or the view is removed. `End.W` and `End.H` are zero
+when the end is offscreen or unmounted, not a position at the top-left.
+
+For a toolbar triggered by a completed pointer selection, check
+`state.Selected && state.FromPointer && !state.Selecting && state.End.W > 0`,
+then read `term.Selection().Text` and show it only if the text is not empty.
+Read the text again when the user acts: terminal output may change the
+selected text without moving its anchor. Select All and cancelled gestures
+are not completed pointer selections. A new view of the same terminal has
+its own pointer state.
+
+`Terminal.ClearSelection()` lets go of the selection and repaints without
+sending input, scrolling, or writing to the copy/paste clipboard. It also
+stops a drag in progress. The selection API does not change the existing
+native copy, CopyOnSelect, or mouse reporting behavior.
+
 ## Painting the cursor
 
 A `CursorPainter` paints the cursor in place of the view's own. The view
@@ -912,8 +938,22 @@ report a missing library before showing a window.
 
 The library runs on macOS 13 or later, as Ghostty does, so apps with a
 terminal set `minimumSystemVersion` to 13.0 or later; on Linux with glibc
-2.28 or later (Debian 10, Ubuntu 20.04), on x64 and arm64; and on Windows
-10 1809 or later, whose ConPTY runs the program, on x64 and arm64.
+2.28 or later (Debian 10, Ubuntu 20.04), on x64 and arm64; on Windows
+10 1809 or later, whose ConPTY runs the program, on x64 and arm64; and on
+Android (arm64, x86_64) and iOS (arm64 device and simulator).
+
+## Mobile (Android and iOS)
+
+Android and iOS do not run a local pseudo-terminal: pass `Options.Conn` to
+connect the terminal to a remote stream (such as SSH or a remote PTY). Calling
+`New` with `Conn == nil` on Android or iOS returns an error.
+
+`mygo build` and `mygo dev` bundle `libghostty-vt` automatically:
+- **Android**: staged into `jniLibs/<abi>/libghostty-vt.so` and loaded by
+  soname through the dynamic linker.
+- **iOS**: wrapped as `Frameworks/libghostty-vt.framework` (with `Info.plist`
+  and `MinimumOSVersion`), signed with the app, and loaded from the bundle's
+  `Frameworks` directory.
 
 ## Testing
 

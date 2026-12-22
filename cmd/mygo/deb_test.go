@@ -237,7 +237,7 @@ func TestLinuxPackagePermissions(t *testing.T) {
 			t.Errorf("rpm resource mode = %o, want 644", rpmModes["/opt/my-app/config.yaml"])
 		}
 	}
-	written, err := writeArchive(c, stage, "linux-amd64", []string{"my-app", "config.yaml"})
+	written, err := writeArchive(c, stage, "linux-amd64", []string{"my-app", "config.yaml"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,8 @@ func TestLinuxFormatsName(t *testing.T) {
 		{[]string{}, true},
 		{[]string{"deb"}, true},
 		{[]string{"deb", "rpm", "pkgbuild"}, true},
-		{[]string{"appimage"}, false},
+		{[]string{"appimage"}, true},
+		{[]string{"flatpak"}, false},
 		{[]string{"deb", "Deb"}, false},
 		{[]string{"arch"}, false},
 	} {
@@ -500,7 +501,7 @@ func TestLinuxFormatsName(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Errorf("linux.formats %q: %v", tc.formats, err)
 		}
-		if err != nil && !strings.Contains(err.Error(), "deb, rpm, pkgbuild") {
+		if err != nil && !strings.Contains(err.Error(), "deb, rpm, pkgbuild, appimage") {
 			t.Errorf("linux.formats %q: the error does not name the formats: %v", tc.formats, err)
 		}
 	}
