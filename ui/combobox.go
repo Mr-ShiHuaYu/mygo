@@ -37,6 +37,11 @@ type ComboboxParts struct {
 	start  int
 	l      layer
 	panel  nodeID
+	// rest is where the pointer was as the options showed, or as a key or
+	// what was typed last moved the highlight: it moves the highlight once
+	// it moves from there, rather than as the options scroll or change
+	// under it.
+	rest stillPointer
 	// seen is the text already handled by the watcher, setText or Close.
 	seen string
 	// For the widgets built on it: chose runs as an option is chosen, in
@@ -119,6 +124,7 @@ func newCombobox(c *Context, text *Signal[string], in *TextInputElement) *Combob
 		if cb.first {
 			cb.start = 1
 		}
+		cb.rest.hold(e.pointer)
 		cb.typed.Set(true)
 		if !cb.open.Peek() {
 			cb.open.Set(true)
@@ -225,6 +231,7 @@ func (cb *ComboboxParts) Inline(fn func(panel Element)) Element {
 
 func (cb *ComboboxParts) fillPanel(panel Element, fn func(Element)) {
 	cb.panel = panel.id
+	cb.rest.hold(cb.e.pointer)
 	cb.virt = nil
 	panel.Role(RoleListBox).control()
 	// The input controls the options, for assistive technology.
@@ -275,7 +282,7 @@ func (cb *ComboboxParts) Item(value string) Element {
 	})
 	el.Checked(func() bool { return cb.sel.Is(id) })
 	el.OnHover(func(in bool) {
-		if in && e.n(id).flags&flagDisabled == 0 {
+		if in && cb.rest.moved(e.pointer) && e.n(id).flags&flagDisabled == 0 {
 			cb.start = 0
 			cb.hi.Set(id)
 		}
@@ -367,6 +374,7 @@ func (cb *ComboboxParts) Suggest() {
 	if cb.first {
 		cb.start = 1
 	}
+	cb.rest.hold(cb.e.pointer)
 	cb.typed.Set(true)
 	if !cb.open.Peek() {
 		cb.open.Set(true)
@@ -497,6 +505,7 @@ func (cb *ComboboxParts) key(k KeyEvent) bool {
 			return true
 		}
 		cb.start = 0
+		cb.rest.hold(cb.e.pointer)
 		if cb.virt != nil {
 			cb.virt.step(dir)
 			return true
