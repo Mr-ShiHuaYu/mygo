@@ -58,6 +58,7 @@ type options struct {
 	bindings            []Binding
 	multiCursorModifier ui.Modifiers
 	gutterMarks         []GutterMark
+	outerMarks          []GutterMark // marks of lines a diff shows beside the text: they size the icon column too
 	backgrounds         []LineBackground
 	textBgs             []TextBackground
 	semantic            []SemanticToken
@@ -1201,7 +1202,7 @@ func (ed *editor) gutterWidth() float32 {
 	if ed.o.diffBase != nil || ed.o.changeColumn {
 		w += 6
 	}
-	if len(ed.o.gutterMarks) > 0 && !ed.numbersOn() {
+	if len(ed.o.gutterMarks)+len(ed.o.outerMarks) > 0 && !ed.numbersOn() {
 		w += v.lineHeight * 0.7
 	}
 	w += ed.markWidth()

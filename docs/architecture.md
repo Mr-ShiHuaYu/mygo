@@ -1353,12 +1353,14 @@ exclude `ios` and `android`, which their constraints otherwise include.
   (`gl.Window.Detach`), keeping the context with its programs, atlases and
   textures; the first frame on the next ANativeWindow makes an EGL surface
   for it with the saved configuration and makes the same context current
-  (`Attach`), and draws whole, in milliseconds. Later frames draw only
-  what changed where EGL keeps the surface's buffer across a swap (a
-  configuration with `EGL_SWAP_BEHAVIOR_PRESERVED_BIT`, the surface's
-  `EGL_SWAP_BEHAVIOR` set to `EGL_BUFFER_PRESERVED`: `gl.Window.Preserved`,
-  `gl.Renderer.Partial`), and elsewhere whole, or not at all when the
-  scene is the last one's (`gl.Renderer.Unchanged`). Making the context and
+  (`Attach`), and draws whole, in milliseconds. By default, later frames
+  draw whole, or not at all when the scene is the last one's
+  (`gl.Renderer.Unchanged`), because some Android drivers (such as Adreno
+  730, #4426) advertise `EGL_SWAP_BEHAVIOR_PRESERVED_BIT` and report
+  `EGL_BUFFER_PRESERVED` without keeping the buffer across swaps. Where
+  `MYGO_PARTIAL=1` opts in and EGL keeps the surface's buffer across a
+  swap (`gl.Window.Preserved`, `gl.Renderer.Partial`), frames draw only
+  what changed. Making the context and
   compiling the shaders again took a second or more, past the second
   Android's `SurfaceSyncGroup` waits for the window's first draw, which
   showed black as the app came back (#2055). A renderer that cannot
@@ -4212,9 +4214,12 @@ closed window is retained.
   (`engine.tidy`, from `windowHost.idle`). At idle, any window then rests its
   style table (`engine.restStyles`): it sweeps, and where over half of the
   table is free, packs the styles held low (`compactStyles`), moving the ids
-  their holders keep (`engine.eachStyleID`: elements, their layers, and the
-  widgets and views that keep ids for later, `styleHolder`, as a list's row
-  styles and a toolbar's), and cuts the free end off; never inside a frame,
+  their holders keep (`engine.eachStyleID`), and cuts the free end off.
+  Besides elements and their layers, the walk visits widgets, views and
+  gestures implementing `styleHolder`. These keep styles such as a list's row
+  styles, a toolbar's and each drag source's `DragLook`. The dragger also keeps
+  the active copy's look, since the source can change its look during a drag.
+  The window never rests its style table inside a frame,
   an event's handling or a remaking, nor with layers left to merge (a later
   idle rests instead), and not while the inspector keeps ids of its edits. The walk
   passes each id to `styleTable.keep`, a method, so that a frame's sweep
