@@ -1923,6 +1923,42 @@ top-level document. WebKitGTK exposes no frame information, so Linux
 relies on the secret, as Android does on WebViews without a web message
 listener, where any frame can also answer an Eval.
 
+### Browser tabs of `mygo dev` (`devbrowser.go`)
+
+`mygo dev` builds the development app with the `mygo_devbrowser` tag and
+names a loopback address, kept for the session, in `MYGO_DEV_BROWSER`:
+`App.Run` starts `startDevBrowser`, which only the tagged file sets, so
+other builds link no net/http for it (`TestLinksNoHTTP`). The server
+reverse-proxies the dev server (WebSocket upgrades pass through for hot
+reload; the browser's `Accept-Encoding` is dropped so the transport
+decompresses pages) or serves what the `mygo` scheme serves, and puts
+`<script src="/__mygo/bridge.js">` right after `<head>` in HTML pages: a
+classic script, so `window.mygo` exists before the page's modules run.
+
+Each load of `bridge.js` starts a session, a tab, configured with
+`endpoint: "/__mygo/"` and a fresh secret. A tab's page is a `Window` that
+no native window shows, with `pageSink` set: calls, channels, sources,
+cancels and held events run the code of a window's page, and `flush` hands
+the `__mygo.receive([...])` batch to the tab, whose `/__mygo/events`
+stream sends each array as a server-sent event. The bridge (`browser.ts`)
+posts its messages with `fetchTransport`, a line each with the secret, as
+on older WebKit, to `/__mygo/post`, whose lines go to `handleMessage` on
+the main thread in order. The tab's context names the first window that
+shows a page for `CallerWindow`, and `Emit` to it and `Broadcast` reach
+the tabs through `devTabs`. Closing the event stream ends the session: the
+page's context is canceled. When the stream drops as the app quits for a
+rebuild, the tab polls `/__mygo/ping` and reloads once the next build
+answers; the new process answers the old session's stream with 204, which
+stops `EventSource` from reconnecting.
+
+Bound methods can do anything the app can, so the server listens on
+127.0.0.1, refuses a `Host` that is not loopback (DNS rebinding), and
+refuses `/__mygo/` requests whose `Sec-Fetch-Site` is cross-site or
+same-site, or whose `Origin` is another's; `post` must have an `Origin`.
+Another site in the same browser cannot load `bridge.js` with a `<script>`
+tag either. Its tests run with the tag (`go test -tags mygo_devbrowser
+-run DevBrowser .`), which `TestDevBrowserTagged` runs within `go test`.
+
 ### Plugins
 
 `Use` binds a plugin's service as an internal service named
@@ -3122,6 +3158,24 @@ clipboard lock. Callback signatures are allocated once and routed by native
 object or user data. Native reads copy bytes so application data outlives
 native handles. See [Clipboard and drag data](data-transfer.md) for API and
 format mappings.
+
+For promised files, `StartFileDrag` owns one `platform.FileStaging` per
+gesture. A successful `Done` leaves providers available for late requests.
+The last Windows data object reference or the last macOS delegate releases
+the offer. Before starting the native drag, the window sends `PointerCancel`
+because the system can take the button release.
+
+On macOS, the delegate copies the URL's path before starting a goroutine.
+Only the reply needs an autorelease pool on that goroutine. The writer
+saves to a private directory on the destination volume, then a hard link
+publishes the completed file without replacing an existing name. On
+volumes without hard links, such as exFAT, an exclusive copy does this
+in two steps. Cleanup never unlinks the public name, even if the copy
+fails. Windows streams a temporary file. Cancellation closes the offer to
+new writes. `OnRelease` waits for the gesture callback, all writers to
+return and staging cleanup. On quit, the main thread
+joins staging and the Windows wakeup. It can leave a blocked writer behind
+so a writer waiting for the main thread cannot deadlock shutdown.
 
 Native UI's `Context.WriteClipboardThen` writes its text with `WriteData`
 and posts the error to the main thread for the next frame. A browser's
