@@ -80,6 +80,8 @@ type app struct {
 	chosen     *ui.Signal[string] // the Vibrancy chosen in the sidebar
 	collapsed  *ui.Signal[bool]   // the sidebar is hidden
 	seeThrough *ui.Signal[bool]   // the material shows behind the pane too
+	// Embedded in the showcase: leave the showcase window's root alone.
+	embedded bool
 }
 
 func newApp(chosen string) *app {
@@ -128,12 +130,14 @@ func (a *app) view() {
 	// The material shows wherever the view draws no background, where the
 	// window shows one: the root draws none then, nor does the sidebar.
 	vibrant := c.Vibrancy()
-	c.Root().Style(s.Dynamic(func() s.Attr {
-		if vibrant.Get() {
-			return clear
-		}
-		return s.Attr{}
-	}))
+	if !a.embedded {
+		c.Root().Style(s.Dynamic(func() s.Attr {
+			if vibrant.Get() {
+				return clear
+			}
+			return s.Attr{}
+		}))
+	}
 	bar := c.TitleBar()
 	ui.Row().Style(window).Children(func() {
 		ui.Row().Style(s.Dynamic(func() s.Attr {

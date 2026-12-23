@@ -37,6 +37,9 @@ type app struct {
 	note   *ui.Signal[string]
 	// flyout opens a flyout, mygo.NewFlyout but in tests.
 	flyout func(mygo.FlyoutOptions) *mygo.Window
+	// Embedded in the showcase: the flyouts own their background, and the
+	// showcase window's root must not be changed.
+	embedded bool
 }
 
 // newApp makes the app, with the window its flyouts are owned by: a flyout
@@ -105,7 +108,9 @@ func (a *app) listView() {
 	ui.Shortcut(0, ui.KeyDown, func() { a.hover.Set((a.hover.Peek() + 1) % n) })
 	ui.Shortcut(0, ui.KeyUp, func() { a.hover.Set((a.hover.Peek() + n - 1) % n) })
 	ui.Shortcut(0, ui.KeyEnter, func() { a.choose(a.hover.Peek()) })
-	c.Root().Style(clear)
+	if !a.embedded {
+		c.Root().Style(clear)
+	}
 	hovered := ui.NewSelector[int](a.hover)
 	panel().Style(s.Padding(6)).Children(func() {
 		for i, col := range colors {
@@ -158,7 +163,9 @@ func (a *app) openEditor(button ui.Rect) {
 
 func (a *app) editorView() {
 	c := ui.Current()
-	c.Root().Style(clear)
+	if !a.embedded {
+		c.Root().Style(clear)
+	}
 	panel().Style(s.Padding(12), s.Gap(8)).Children(func() {
 		ui.Text("Note").Style(s.FontWeight(s.Bold))
 		// The input has the focus and takes Enter itself.
@@ -189,7 +196,9 @@ func (a *app) openAbout(button ui.Rect) {
 
 func (a *app) aboutView() {
 	c := ui.Current()
-	c.Root().Style(clear)
+	if !a.embedded {
+		c.Root().Style(clear)
+	}
 	vibrant := c.Vibrancy()
 	box := s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(4))
 	// Over the popover's material, or in a panel where there is none.

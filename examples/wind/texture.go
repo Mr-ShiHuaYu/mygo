@@ -112,9 +112,13 @@ type texture struct {
 	// still draws a frame that does not move, while the desktop asks for
 	// less motion.
 	still bool
-	// soft draws the texture where the frame does not draw on a GPU too,
-	// for tests: the app shows none on software renderers.
+	// soft draws the shader texture where the frame does not draw on a GPU
+	// too, for tests: the app draws a lighter character field instead.
 	soft bool
+	// softLook and softGlyphs cache the shaped characters of the CPU
+	// fallback, shaped once per look rather than every frame.
+	softLook   string
+	softGlyphs map[rune][]ui.Glyph
 	// The frame shown: the wind's field, drawn by wind.kage, one pixel a
 	// sample, and the uniforms of the shaders (windValues for wind.kage,
 	// glyphValues for glyphs.kage), for the grid drawn.
@@ -246,10 +250,13 @@ var (
 // draw paints the texture in r, the pane, with p, moving it on when its
 // next frame is due: the shaders draw it, the wind's field into a canvas
 // of a pixel a sample, then the glyphs, which read it. Where the frame
-// does not draw on a GPU, it draws nothing, as the app shows no texture on
-// software renderers: there the shaders would take seconds a frame.
+// does not draw on a GPU, or where no later callback can make the atlases
+// between frames (the showcase embeds the example), it draws a lighter
+// field of drifting characters instead: the shaders would take seconds a
+// frame on a CPU, and without an atlas they draw nothing at all.
 func (t *texture) draw(p *ui.Painter, r ui.Rect, dark bool) {
-	if !p.Accelerated() && !t.soft {
+	if (!p.Accelerated() || t.later == nil) && !t.soft {
+		t.drawSoft(p, r, dark)
 		return
 	}
 	scale := p.Scale()

@@ -146,12 +146,15 @@ func TestRender(t *testing.T) {
 	}
 }
 
-// Where the frame does not draw on a GPU, as here, the texture shows
-// nothing, as the app's on software renderers.
+// Where the frame does not draw on a GPU, the shaders are not used: a
+// lighter field of drifting characters draws instead, so the pane is not
+// empty on software renderers.
 func TestNotAccelerated(t *testing.T) {
 	tex := stillTexture(false, true)
-	if plain, tinted := render(tex); plain+tinted != 0 || tex.windValues != nil {
-		t.Errorf("%d pixels drawn without a GPU, want none", plain+tinted)
+	plain, tinted := render(tex)
+	if plain+tinted == 0 || tex.windValues != nil {
+		t.Errorf("%d pixels drawn without a GPU (shader values %v), want the fallback field and no shaders",
+			plain+tinted, tex.windValues != nil)
 	}
 }
 

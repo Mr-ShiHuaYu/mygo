@@ -28,6 +28,10 @@ type app struct {
 	focus   *ui.Signal[bool]
 	sound   *ui.Signal[bool]
 	minutes *ui.Signal[float64]
+	// Embed in the showcase: the panel is owned by the showcase window and
+	// opened by a button, and never changes the showcase's root background.
+	win      *mygo.Window
+	embedded bool
 }
 
 func newApp() *app {
@@ -58,7 +62,9 @@ func panelStyle(vibrant bool) s.Attr {
 
 func (a *app) view() {
 	c := ui.Current()
-	c.Root().Style(s.Background(s.Transparent))
+	if !a.embedded {
+		c.Root().Style(s.Background(s.Transparent))
+	}
 	vibrant := c.Vibrancy()
 	ui.Column().Style(s.Dynamic(func() s.Attr { return panelStyle(vibrant.Get()) })).Children(func() {
 		ui.Text("Focus").Style(title)
@@ -74,9 +80,31 @@ func (a *app) view() {
 		ui.Slider(a.minutes, 5, 60).Label("Session length")
 		ui.Spacer()
 		ui.Row().Style(end).Children(func() {
-			ui.Button("Quit").OnClick(mygo.App.Quit)
+			if a.embedded {
+				ui.Button("关闭面板").OnClick(func() {
+					if a.panel != nil {
+						a.panel.Close()
+					}
+				})
+			} else {
+				ui.Button("Quit").OnClick(mygo.App.Quit)
+			}
 		})
 	})
+}
+
+// showcaseView is the page inside the showcase: the panel belongs to a
+// tray icon in the standalone app, so here a button opens it next to the
+// button, and the showcase window's root is left alone.
+func (a *app) showcaseView() func() {
+	return func() {
+		var opener ui.Element
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24))).Children(func() {
+			ui.Text("菜单栏面板").Style(s.Of(s.FontSize(20), s.FontWeight(s.Bold)))
+			ui.Text("独立运行时由托盘图标打开；在示例中点击按钮弹出面板。").Style(muted)
+			opener = ui.Button("打开菜单栏面板").OnClick(func() { a.toggleFrom(opener.Bounds()) })
+		})
+	}
 }
 
 // toggle opens the panel next to the icon, or closes it.
@@ -85,7 +113,7 @@ func (a *app) toggle() {
 		a.panel.Close()
 		return
 	}
-	a.panel = mygo.NewFlyout(mygo.FlyoutOptions{
+	a.open(mygo.FlyoutOptions{
 		Tray:      a.tray,
 		Placement: mygo.PlacementBottom,
 		Gap:       4,
@@ -94,8 +122,32 @@ func (a *app) toggle() {
 		Focusable: true,
 		Shadow:    true,
 		Popover:   true,
-		Content:   ui.View(a.view),
 	})
+}
+
+// toggleFrom opens the panel against anchor in the showcase window, or
+// closes it, without a tray icon.
+func (a *app) toggleFrom(anchor ui.Rect) {
+	if a.panel != nil {
+		a.panel.Close()
+		return
+	}
+	a.open(mygo.FlyoutOptions{
+		Parent:    a.win,
+		Anchor:    mygo.Rectangle{X: int(anchor.X), Y: int(anchor.Y), Width: int(anchor.W), Height: int(anchor.H)},
+		Placement: mygo.PlacementBottom,
+		Gap:       4,
+		Width:     280,
+		Height:    230,
+		Focusable: true,
+		Shadow:    true,
+		Popover:   true,
+	})
+}
+
+func (a *app) open(opts mygo.FlyoutOptions) {
+	opts.Content = ui.View(a.view)
+	a.panel = mygo.NewFlyout(opts)
 	a.panel.OnClosed(func() { a.panel = nil })
 }
 

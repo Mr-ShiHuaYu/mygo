@@ -31,9 +31,6 @@ var fewNames = []string{
 	"server.rack", "display", "laptopcomputer", "no.such.symbol",
 }
 
-// missing is the fallback of a symbol the system has not: a dashed square.
-var missing = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>`))
-
 // gallery is what the window shows: every name, those the search keeps,
 // and the options chosen.
 type gallery struct {
@@ -57,8 +54,8 @@ var (
 	colors  = [...]s.Color{s.Palette.Text, s.Palette.Accent, s.Palette.TextMuted}
 
 	page    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
-	toolbar = s.Of(s.Direction(s.Horizontal), s.Gap(12), s.Padding(16), s.Align(s.Center))
-	muted   = s.TextColor(s.Palette.TextMuted)
+	toolbar = s.Of(s.Direction(s.Horizontal), s.Gap(12), s.Padding(16), s.Align(s.Center), s.Wrap(true))
+	notice  = s.Of(s.Padding(0, 16, 10, 16), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	grid    = s.Of(s.Grow(1), s.Gap(10), s.Padding(0, 16, 16, 16))
 	cell    = s.Of(s.Grow(1), s.AlignSelf(s.Stretch), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(6), s.Radius(8),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
@@ -106,18 +103,21 @@ func (g *gallery) view() {
 			ui.Segmented(g.weight, "Light", "Regular", "Semibold", "Black").Label("Weight")
 			ui.Checkbox(g.fill, "Fill")
 			ui.Checkbox(g.natural, "Natural size")
-			ui.Text(func() string { return fmt.Sprintf("%d of %d symbols", len(g.shown.Get()), len(g.all)) }).Style(muted)
-			if !sfsymbols.Available() {
-				ui.Text("This system has no SF Symbols").Style(muted)
-			}
 		})
+		ui.Text(func() string {
+			n := fmt.Sprintf("%d of %d symbols", len(g.shown.Get()), len(g.all))
+			if !sfsymbols.Available() {
+				return n + " · 本机无 SF Symbols，展示内置 SVG 回退图标（虚线框表示无对应图标）"
+			}
+			return n
+		}).Style(notice)
 		ui.GridView(g.shown, func(e entry) entry { return e }, func(e entry, _ ui.ListRow) {
 			ui.Column().Style(cell).Tooltip(e.name).Children(func() {
 				ui.Column().Style(stage).Children(func() {
 					// The symbol is made again as an option changes.
 					ui.Dynamic(func() {
 						s := sfsymbols.Symbol(e.name).Size(sizes[g.size.Get()]).Color(colors[g.color.Get()]).
-							Weight(weights[g.weight.Get()]).Fallback(missing)
+							Weight(weights[g.weight.Get()]).Fallback(fallbackFor(e.name))
 						if g.fill.Get() {
 							s.Fill()
 						}

@@ -4,7 +4,9 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// Show returns the example's view.
+// Show returns the example's view, embedded in the showcase window.
 func Show(win *mygo.Window) func() {
-	return newApp(string(mygo.VibrancySidebar)).view
+	a := newApp(string(mygo.VibrancySidebar))
+	a.embedded = true
+	return a.view
 }
