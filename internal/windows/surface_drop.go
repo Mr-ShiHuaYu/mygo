@@ -160,6 +160,11 @@ func (t *dropTarget) dragDrop(data, keys uintptr, x, y int32, effect uintptr) {
 		t.leavePage()
 		t.over(keys, x, y, effect)
 		t.drop(data, keys, x, y, effect)
+		// A failed native read or a declined preflight can end without
+		// a DataDrop or a DragLeave. Finish observing that drag as well.
+		if t.drag != nil && t.drag.TrackHover && *(*uint32)(native(effect)) == dropEffectNone {
+			t.s.send(platform.SurfaceEvent{Kind: platform.DataDragLeave, Drag: &platform.DataDragEvent{}})
+		}
 	}
 	if t.helper != 0 {
 		p := point{x, y}
