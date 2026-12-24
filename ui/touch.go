@@ -308,6 +308,9 @@ type touchPan struct {
 	axes   panAxes
 	// holds is the element waiting for a long press.
 	holds nodeID
+	// taker is the pressed element that took the finger past the slop:
+	// it keeps it until the finger lifts, whichever way it goes on.
+	taker nodeID
 	// edge says it swipes back from the screen's edge, and edgeRTL
 	// whether it started from the right edge.
 	edge, edgeRTL bool
@@ -496,7 +499,7 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			f.dragHandle(x, y)
 			return true
 		}
-		if t.lifted {
+		if t.lifted || t.taker != 0 && t.taker == e.pressed {
 			return false
 		}
 		if t.swallow {
@@ -562,9 +565,11 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 					f.cancelPress()
 				}
 				f.pressOn(d)
+				t.taker = d
 				return false
 			}
 			if f.dragsPress(axis) {
+				t.taker = e.pressed
 				return false
 			}
 			t.panning = true
@@ -789,11 +794,17 @@ func (f *fingers) follows(id nodeID) bool {
 	return !f.scrollsItself(id) || xe.touch != nil && xe.touch.drags != 0
 }
 
+// handlesScroll reports whether id handles scrolling itself via OnScroll,
+// rather than through a scroll container or virtual list.
+func (f *fingers) handlesScroll(id nodeID) bool {
+	xe := f.e.ext[id]
+	return xe != nil && xe.appScroll && virtualList(xe) == nil
+}
+
 // scrollsItself reports whether id is an editor that scrolls what it
 // draws in its OnScroll, as the code editor and a terminal.
 func (f *fingers) scrollsItself(id nodeID) bool {
-	xe := f.e.ext[id]
-	return xe != nil && xe.appScroll && virtualList(xe) == nil && f.e.n(id).flags&flagTextInput != 0
+	return f.handlesScroll(id) && f.e.n(id).flags&flagTextInput != 0
 }
 
 // overScroller reports whether a finger at x, y is on what scrolls, whose
@@ -807,6 +818,9 @@ func (f *fingers) overScroller(x, y float32) bool {
 		}
 		if f.follows(id) && e.n(id).flags&flagDisabled == 0 {
 			return false
+		}
+		if f.handlesScroll(id) && e.n(id).flags&flagDisabled == 0 {
+			return true
 		}
 		if v, h := f.scrollsAlong(id); v || h {
 			return true
@@ -994,6 +1008,11 @@ func (f *fingers) dragsPress(axis panAxes) bool {
 		if id, _ := f.panTarget(f.t.x0, f.t.y0, axis); id != 0 {
 			return false
 		}
+		for id := e.n(p).parent; id != 0; id = e.n(id).parent {
+			if f.handlesScroll(id) && e.n(id).flags&flagDisabled == 0 {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -1050,6 +1069,8 @@ func (f *fingers) takesVerticalDrag(x, y, dy float32) bool {
 			} else if n.h > n.w {
 				return true
 			}
+		} else if f.handlesScroll(id) {
+			return true
 		}
 		if v, _ := f.scrollsAlong(id); v {
 			if dy <= 0 || f.pulls(id) || !f.atStart(id, panY) {
@@ -1863,15 +1884,18 @@ func (f *fingers) tellBack() {
 	}
 }
 
+// tellTitleScroll tells the system how far the page is scrolled, after each
+// frame: what scrolls at the middle of the window, under any layers, as a
+// dialog over the page is not what the title collapses with.
 func (f *fingers) tellTitleScroll() {
 	e := f.e
 	surf := e.titleScrollSurface()
 	if surf == nil {
 		return
 	}
-	x, y := e.width/2, e.height/2
+	middle := Point{e.width / 2, e.height / 2}
 	var off float64
-	for id := e.deepHit(Point{x, y}); id != 0; id = e.n(id).parent {
+	for id := e.hitAny(e.root, middle, 0, 0, false); id != 0; id = e.n(id).parent {
 		v, _ := f.scrollsAlong(id)
 		if !v {
 			continue
