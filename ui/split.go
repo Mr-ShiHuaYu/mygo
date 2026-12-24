@@ -161,6 +161,15 @@ func (sp *SplitElement) Collapsed[V BoolValue](v V) *SplitElement {
 			return
 		}
 		s.collapsed = on
+		if on {
+			// A drag of the divider ends with it: cancel the press on its
+			// handle so held moves leave the size as it is, and the pointer
+			// leaves the hidden handle (its hover and resize cursor with it).
+			s.dragging = false
+			if s.e.pressed == s.grip {
+				s.e.cancelPress(s.e.pointer)
+			}
+		}
 		s.hide(sp.c)
 		s.layout()
 	})
@@ -346,8 +355,8 @@ func (s *splitState) access(n *platform.AccessNode) {
 }
 
 // lineShown reports whether the divider of a split with a gap shows its
-// line: while the pointer holds or rests on it.
-func (s *splitState) lineShown() bool { return s.dragging || s.hovered.Peek() }
+// line: while the pointer holds or rests on it, and it shows.
+func (s *splitState) lineShown() bool { return !s.collapsed && (s.dragging || s.hovered.Peek()) }
 
 // limits returns the split's limits with the pane its size measures
 // first, in the room it has where they depend on it (LimitsFunc).
