@@ -298,6 +298,10 @@ type AppHandler interface {
 	// for apps has for one, as it writes them, "" when it bound none.
 	HotkeyBound(id int, keys string)
 	NotificationClicked(id string)
+	// NotificationAction reports the user's tap of an action of the
+	// notification with id; the notification is gone, removed by the
+	// system or by the backend.
+	NotificationAction(id, action string)
 	// MediaCommand reports a media key or a remote command for what
 	// NowPlaying shows; position is where MediaSeek asks to go.
 	MediaCommand(cmd MediaCommand, position time.Duration)
@@ -1863,6 +1867,17 @@ type Notification struct {
 	// it gives one.
 	Image  []byte
 	Sender *NotificationSender
+	// Actions are the notification's buttons, at most 3, each with an ID
+	// and Title of its own (the core checks them).
+	Actions []NotificationAction
+}
+
+// NotificationAction is a button on a notification
+// (mygo.NotificationAction).
+type NotificationAction struct {
+	ID, Title   string
+	Foreground  bool
+	Destructive bool
 }
 
 // NotificationLevel is how much a notification interrupts the user, in
