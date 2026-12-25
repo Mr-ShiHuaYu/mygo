@@ -4913,6 +4913,11 @@ closed window is retained.
   packages can call, since effects are internal types. An effect's shape
   has continuous corners where its op does, which the renderer covers as
   such, while the effect gets positive radii and takes them as circular.
+  An attached material may implement `UpdateMaterial(el Element, next
+  Material) bool`. A true result keeps the instance and schedules a fresh
+  paint. A false result follows the normal attachment path. The glass
+  plugin keeps press and hover state on each element when its tint
+  changes. Native glass updates the placement for that node and generation.
 - **Shaders** (`ui/shader`) are effects an app writes, in Go's syntax:
   `internal/shader` (Ebitengine's Kage compiler, forked, with uint and
   loops that need no constant bounds) compiles one to the IR of
