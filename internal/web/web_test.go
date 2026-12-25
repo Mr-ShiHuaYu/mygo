@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall/js"
 	"testing"
 
@@ -981,6 +982,99 @@ func TestPasteTextAndHTML(t *testing.T) {
 	}
 	if got := b.Clipboard().ReadImage(); got != nil {
 		t.Errorf("ReadImage() = %d bytes, want nil", len(got))
+	}
+}
+
+// Files chosen that the browser could not read are told, and not taken for
+// a cancel: with the paths of those it could read, if any.
+func TestShowOpenDialogUnreadable(t *testing.T) {
+	installFiles()
+	b := testBackend(t)
+	origDoc := js.Global().Get("document")
+	defer js.Global().Set("document", origDoc)
+
+	good, release := makeMockJSFile("good.txt", "text/plain", []byte("hello"))
+	defer release()
+	rejectWith := func(name string, reason any) js.Value {
+		fn := js.FuncOf(func(js.Value, []js.Value) any {
+			return js.Global().Get("Promise").Call("reject", reason)
+		})
+		t.Cleanup(fn.Release)
+		f := js.Global().Get("Object").New()
+		f.Set("name", name)
+		f.Set("type", "text/plain")
+		f.Set("arrayBuffer", fn)
+		return f
+	}
+	locked := func(name string) js.Value {
+		return rejectWith(name, js.Global().Get("Error").New("permission problems"))
+	}
+
+	for _, tc := range []struct {
+		name   string
+		files  []any
+		read   int
+		failed []string
+	}{
+		{"none read", []any{locked("a.txt"), locked("b.txt")}, 0, []string{"could not read a.txt: Error: permission problems", "could not read b.txt: Error: permission problems"}},
+		{"one read", []any{locked("a.txt"), good}, 1, []string{"could not read a.txt: Error: permission problems"}},
+		{"non-object reasons", []any{
+			rejectWith("str.txt", "denied"),
+			rejectWith("empty.txt", js.Undefined()),
+			rejectWith("nullproto.txt", js.Global().Get("Object").Call("create", js.Null())),
+		}, 0, []string{"mygo: could not read str.txt: denied", "mygo: could not read empty.txt", "mygo: could not read nullproto.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listeners := map[string]js.Value{}
+			listen := js.FuncOf(func(_ js.Value, args []js.Value) any {
+				listeners[args[0].String()] = args[1]
+				return nil
+			})
+			defer listen.Release()
+			input := js.Global().Get("Object").New()
+			input.Set("addEventListener", listen)
+			click := js.FuncOf(func(js.Value, []js.Value) any {
+				input.Set("files", js.ValueOf(tc.files))
+				listeners["change"].Invoke()
+				return nil
+			})
+			defer click.Release()
+			input.Set("click", click)
+			create := js.FuncOf(func(js.Value, []js.Value) any { return input })
+			defer create.Release()
+			doc := js.Global().Get("Object").New()
+			doc.Set("createElement", create)
+			js.Global().Set("document", doc)
+
+			type result struct {
+				paths []string
+				err   error
+			}
+			done := make(chan result, 1)
+			b.Dialogs().ShowOpenDialog(nil, &platform.OpenDialogOptions{OpenFiles: true, Multiple: true}, func(paths []string, err error) {
+				done <- result{paths, err}
+			})
+			res := wait.For(t, "the open dialog's callback", done)
+			if len(res.paths) != tc.read {
+				t.Errorf("paths = %v, want %d", res.paths, tc.read)
+			}
+			if res.err == nil {
+				t.Fatal("no error for files that could not be read")
+			}
+			for _, want := range tc.failed {
+				if !strings.Contains(res.err.Error(), want) {
+					t.Errorf("err = %q, want it to say %q", res.err, want)
+				}
+			}
+			if strings.Contains(res.err.Error(), "empty.txt:") || strings.Contains(res.err.Error(), "nullproto.txt:") {
+				t.Errorf("err = %q, want no trailing colon for empty reasons", res.err)
+			}
+			for _, p := range res.paths {
+				if got, err := os.ReadFile(p); err != nil || string(got) != "hello" {
+					t.Errorf("ReadFile(%s) = %q, %v", p, got, err)
+				}
+			}
+		})
 	}
 }
 
