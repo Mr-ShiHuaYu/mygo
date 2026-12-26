@@ -1,9 +1,7 @@
 node_modules
 dist/
-.mygo/
 examples/*/dist/
 examples/*/build/
-/mygo
 /cmd/mygo/mygo
 # Test binaries of go test -c.
 /*.test
@@ -16,40 +14,8 @@ benchmarks/dashboard/*/target
 # What Zig 0.16 fetches into the packages of native libraries.
 zig-pkg/
 .zig-cache/
-
-# XP Docker runtime artifacts
-docker/xp/iso/*.iso
-docker/xp/iso/*.partial
-docker/xp/storage/
-# The staged source tree and test binaries are rebuilt by
-# docker/xp/testrunner/stage-repo.sh, and a full run writes megabytes of
-# package logs.
-docker/xp/shared/repo/
-docker/xp/shared/test-results/
-docker/xp/shared/zoneinfo.zip
-docker/xp/shared/tests-done.txt
-docker/xp/shared/*.log
-docker/xp/shared/*.exe
-# Tools copied into the share to drive the guest, not part of the tree.
-docker/xp/shared/socat
-docker/xp/shared/libwrap.so.0
-docker/xp/shared/*.ppm
-docker/xp/shared/r.bat
-docker/xp/oem/*.exe
-# run-all.sh builds the runner next to its source so stage-repo.sh can copy it.
-docker/xp/testrunner/*.exe
-docker/xp/shared/.keep
-docker/xp/shared/mygo-result.txt
-docker/xp/shared/mygo-smoke.out
-docker/xp/shared/mygo-smoke.exit
-docker/xp/shared/mygo-guest.log
-docker/xp/shared/mygo-text.txt
-docker/xp/screenshots/
-docker/xp/test-run.log
-# Environment backups: hundreds of megabytes, kept outside git. The export and
-# restore scripts in docker/xp/backup/ are versioned instead.
-docker/xp/dist/
-# Build products: rebuilt by build-xp.sh and go build, never versioned.
-/counter-native-xp.exe
-/examples/showcase/showcase.exe
+docker/xp/*
+*.exe
 HANDBOOK.md
+.idea
+.openidea
