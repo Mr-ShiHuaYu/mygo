@@ -290,7 +290,7 @@ func (d *dragger) press(p Point, button int) {
 		if e.n(id).flags&flagTextInput != 0 {
 			return
 		}
-		if x := e.ext[id]; x != nil && x.more.onPointer != nil {
+		if x := e.ext[id]; x != nil && x.more.onPointer != nil || e.virtualRowPointer(id) != nil {
 			return
 		}
 	}
@@ -641,6 +641,7 @@ func (d *dragger) beforePaint() {
 // taint marks id and what is inside it to paint anew, without asking for
 // a frame.
 func (e *engine) taint(id nodeID) {
+	e.paintDirty = paintDirtyMany
 	var walk func(nodeID)
 	walk = func(id nodeID) {
 		n := e.n(id)

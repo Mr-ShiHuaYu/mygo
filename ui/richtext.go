@@ -599,7 +599,7 @@ func (tn *textNode) pointer(ev PointerEvent) {
 			return
 		}
 		tn.dragTo(ev.X, ev.Y)
-		tn.edge.drag(e, tn.id, ev.Window, func() bool { return tn.unit != 0 && tn.press < 0 }, func(p Point) {
+		tn.edge.drag(e, func() nodeID { return tn.id }, tn.id, ev.Window, func() bool { return tn.unit != 0 && tn.press < 0 }, func(p Point) {
 			r := e.absRect(tn.id)
 			tn.dragTo(p.X-r.X, p.Y-r.Y)
 		})
@@ -611,6 +611,7 @@ func (tn *textNode) pointer(ev PointerEvent) {
 		}
 		k, unit := tn.press, tn.unit
 		tn.press, tn.unit = -1, 0
+		tn.edge.waiting = false
 		if unit != 0 && k < 0 {
 			tn.selectingChanged()
 		}

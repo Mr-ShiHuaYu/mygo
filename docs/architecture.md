@@ -616,14 +616,19 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
 - `gpu.go` sets GTK's renderer before GTK starts, unless the user set
   `GSK_RENDERER`, `GDK_DISABLE` or `GDK_DEBUG`: where there is a GPU, GSK's
   Vulkan renderer, with GDK's OpenGL off (`GDK_DISABLE=gl` from GTK 4.16,
-  `GDK_DEBUG=gl-disable` before), so that an app loads one GPU API, the
-  one MyGo's renderer draws with, and neither libEGL's Mesa nor its
-  gallium driver; without a GPU, or with `MYGO_GPU=0`, GSK's Cairo
-  renderer with GL and Vulkan both off, so that Mesa does not draw them
-  on the CPU (lavapipe, llvmpipe), loading LLVM. Where there is a GPU it
-  also hides lavapipe from the Vulkan loader (`VK_LOADER_DRIVERS_DISABLE`,
-  unless the user picked drivers or set `MYGO_GPU=1`), which would
-  otherwise load as a second driver.
+  `GDK_DEBUG=gl-disable` before) whenever WebKitGTK's DMA-BUF renderer is
+  off (`WEBKIT_DISABLE_DMABUF_RENDERER` set and not `"0"`, the default),
+  so that an app loads one GPU API, the one MyGo's renderer draws with,
+  and neither libEGL's Mesa nor its gallium driver; when WebKitGTK's
+  DMA-BUF renderer is enabled (`App.SetDMABUFRenderer` or
+  `WEBKIT_DISABLE_DMABUF_RENDERER=0`), GDK's OpenGL stays enabled because
+  WebKitGTK's `AcceleratedBackingStore` checks `gdk_display_prepare_gl`
+  and drops to CPU rendering without it; without a GPU, or with
+  `MYGO_GPU=0`, GSK's Cairo renderer with GL and Vulkan both off, so that
+  Mesa does not draw them on the CPU (lavapipe, llvmpipe), loading LLVM.
+  Where there is a GPU it also hides lavapipe from the Vulkan loader
+  (`VK_LOADER_DRIVERS_DISABLE`, unless the user picked drivers or set
+  `MYGO_GPU=1`), which would otherwise load as a second driver.
 - The app's GTK style sheet (`Theme.SetGTKCSS`, `style.go`) is a
   `GtkCssProvider` of its own for the default display, at
   `GTK_STYLE_PROVIDER_PRIORITY_USER`, above the theme, MyGo's own sheets
@@ -713,11 +718,12 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   `/StatusNotifierItem` and the menu as `com.canonical.dbusmenu` at
   `/MenuBar`, which KDE Plasma, GNOME's AppIndicator extension, waybar and
   quickshell read. Each icon opens a connection of its own to the bus,
-  which owns the name `org.kde.StatusNotifierItem-<pid>-<n>-<unique>`
+  which asks for the name `org.kde.StatusNotifierItem-<pid>-<n>-<unique>`
   (the connection's unique name, so that apps in containers, whose PIDs
   two of them can share, take names of their own), the name a panel finds
-  those paths under, and registers it with the
-  `org.kde.StatusNotifierWatcher` the shell owns; a `NameOwnerChanged`
+  those paths under. If the bus refuses the name, as in Flatpak, the
+  icon uses the connection's unique name instead. It registers its
+  name with the shell's `org.kde.StatusNotifierWatcher`. A `NameOwnerChanged`
   subscription registers every icon again when the watcher gets a new
   owner, as when the shell restarts. `Destroy` closes the connection: the
   bus releases the name and the watcher forgets the icon. The icon keeps
@@ -1414,7 +1420,9 @@ exclude `ios` and `android`, which their constraints otherwise include.
   `touch_mobile.go`, or a Tester touching). A finger on what scrolls
   presses only after `pressDelay` (Android's tap timeout, as UIKit's
   scroll views delay their content's touches) or as it lifts sooner, so a
-  drag that starts at once presses nothing. Android's back goes first to
+  drag that starts at once presses nothing; an editor that scrolls itself
+  only as it lifts, for a finger that rests first not to move its caret or
+  show the keyboard. Android's back goes first to
   the stack in front, then to the content as Escape and `KeyBack`, which
   `ui` reports taken when a shortcut claims it (a Router only while it
   can go back); untaken, the app goes to the background. `ui` tells the
@@ -5774,15 +5782,17 @@ closed window is retained.
     show, and the window kept the last frame stretched to its new size
     (#1044). So does one asked for after a pause, which would otherwise
     draw from the backend's queue (`drawSoon`) in a pass of its own, and
-    not show either. The main thread never
-    waits for the display: after each frame presented as soon as drawn, a
-    goroutine on a thread of its own (`present.go`) takes the next frame's
-    drawable, which `nextDrawable` holds back while the display holds the
-    others, most of a refresh at times. A frame that comes while it does
-    is built at once, its canvases and instances ready, and waits
-    (`pendingFrame`); once the goroutine has the drawable, it has the
-    main thread (`SetPost`, through `surface.Conn.Post`) draw the frame
-    into it and present it. Frames of the display link's ticks
+    not show either. A display link's tick after a frame presented with
+    the transaction commits it before drawing, as that frame keeps its
+    drawable until then, and the next could wait a second for one. The
+    main thread never waits for the display: after each frame presented
+    as soon as drawn, a goroutine on a thread of its own (`present.go`)
+    takes the next frame's drawable, which `nextDrawable` holds back while
+    the display holds the others, most of a refresh at times. A frame that
+    comes while it does is built at once, its canvases and instances
+    ready, and waits (`pendingFrame`); once the goroutine has the
+    drawable, it has the main thread (`SetPost`, through
+    `surface.Conn.Post`) draw the frame into it and present it. Frames of the display link's ticks
     (`platform.SurfaceEvent.Paced`) are not built while one waits
     (`Renderer.Ready`, `windowHost.waitDisplay`): the next draws once it
     was presented (`platform.PacedSurface.FrameNow`), at the time its tick

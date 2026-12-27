@@ -5,6 +5,7 @@ package pty
 import (
 	"errors"
 	"sync"
+	"time"
 )
 
 // ErrNoConPTY is what Start returns where the system has no ConPTY:
@@ -66,3 +67,18 @@ func (p *PTY) Wait() (int, error) {
 
 // Exited is closed when the process exited.
 func (p *PTY) Exited() <-chan struct{} { return p.exited }
+
+// Ended is closed when the process exited and, once Close was called, the jobs
+// that end with the terminal did too. Kill ends those that go on.
+func (p *PTY) Ended() <-chan struct{} {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		<-p.exited
+		// Not for good: an ended job counts until its parent asks after it.
+		for end := time.Now().Add(10 * time.Second); p.jobsLeft() && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	return ended
+}
