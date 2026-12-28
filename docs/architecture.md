@@ -1456,7 +1456,9 @@ exclude `ios` and `android`, which their constraints otherwise include.
   after each frame. Selection handles draw in `ui` (`ui/touch_text.go`), the
   edit menu and the magnifier are the system's. VoiceOver and TalkBack ask for
   the accessibility tree when they read the window (`AccessibilityTree`), which
-  turns on the content's (`AccessibilityOn`).
+  turns on the content's (`AccessibilityOn`). VoiceOver's elements stay as the
+  tree changes, for it to keep its place, and it scrolls by a page with
+  `AccessScrollDown` and the like.
 - **Views in native UI.** A web view or a plugin's view is a window whose
   `Parent` is the surface's, under it in the host, in a view that clips it
   (`PlaceViews`), showing through the frames' holes (`scene.OpHole`) as on
@@ -2224,7 +2226,11 @@ build` like mygo-runtime and released with the same version.
     reading drains the events waiting into key and axis arrays, with axes
     scaled by `EVIOCGABS`'s range. Xbox controllers (Microsoft's and Valve's
     vendor IDs, or the `xpad` driver) report X and Y under BTN_NORTH's and
-    BTN_WEST's codes, which are swapped back.
+    BTN_WEST's codes, which are swapped back, and so do the pads without a
+    driver of their own, which have BTN_C: those follow Android's HID layout,
+    with the right stick on `ABS_Z`/`RZ` and the triggers on
+    `ABS_BRAKE`/`GAS`. 8BitDo's among them, with Nintendo's letters, have X
+    on top, and are left as they come.
   - Windows: XInput's four slots, through `XInputGetStateEx` (ordinal 100)
     for the Guide button where it exists. Empty slots, slow to ask, are
     asked only by scans.
@@ -2873,14 +2879,18 @@ as in Tauri:
   gets the URL, the suggested name and a default path in Downloads (a
   unique name), which it may change or cancel; `OnDownloadDone` reports
   the result. WebKit cannot turn what a custom scheme handler serves into a
-  download, and WebView2 would fetch it over the network, so those are
-  canceled and the core serves the URL again through the scheme's handler
-  into the file (`SchemeDownload`). A handler that panics there fails the
+  download, and WebView2 would fetch it over the network, so those, links
+  and responses alike, are canceled and the core serves the URL through the
+  scheme's handler into the file (`SchemeDownload`), which its
+  `Content-Disposition` or its URL names: WebKit does not tell the name in a
+  link's `download`. A handler that panics there fails the
   download, as it gives a 500 to a request: the partial file is removed.
 - Permissions (`permissions.go`): the backends route camera, microphone,
   location and notification requests to `WindowHandler.PermissionRequested`;
   `SetPermissionHandler` decides them, and by default trusted pages (the
-  app's own, `TrustedOrigins`) are granted and others denied. Custom scheme
+  app's own, `TrustedOrigins`) are granted and others denied. WebView2 also
+  asks the user before a page's second download that no click started, but
+  not about trusted pages. Custom scheme
   pages are secure contexts with a real origin on every platform, which
   these APIs need. `macos.infoPlist` adds keys such as the camera and
   microphone usage descriptions macOS requires.
@@ -4009,7 +4019,11 @@ closed window is retained.
   in the last tree into `AccessTree.Alerts`, which interrupt:
   `AXAnnouncementRequested` with a high priority, GTK's announcements with
   a high priority, and
-  an assertive live region beside the announcements' on Windows. Alerts
+  an assertive live region beside the announcements' on Windows. On phones
+  both are the host's `Announce`, an alert's with `Interrupt`: on iOS
+  announcements of a low priority, which wait for what VoiceOver is
+  reading as those of no priority do not, and of a high one, and on
+  Android an alert's after `AccessibilityManager.interrupt`. Alerts
   are told apart by their text, as an element's ID shifts when others
   appear before it; the tree assistive technology first gets, and a log
   first showing, read nothing out. Menus drawn in the window are AppKit's `AXMenu`,
@@ -5347,7 +5361,10 @@ closed window is retained.
   (`raster.inkCells`), and the pixels whose samples are empty. A layer composites what
   its paths would, within the rounding of its 8 bits, and ends with a
   part painted again by itself (`paintPart`), whose layers its next paint
-  reuses. The first spill is logged once, and so is a path that still
+  reuses. A layer draws into a bitmap of its scene's size (`spillSheet`)
+  only until the scene draws anything else after it, keeps what of it
+  shows, and leaves the bitmap to the next layer: a canvas of many runs of
+  paths, whose layers last, keeps none. The first spill is logged once, and so is a path that still
   cannot draw (`pathLost`: wider than `pathSpanMax`, or more than
   `pathTilesMax` tiles of it showing). On the
   pixel grid tiles show the pixels of one mask; under a transform off
@@ -7366,7 +7383,7 @@ fails the publish job with a 404, and the packages after it still go out.
 | visible on all workspaces | `NSWindowCollectionBehaviorCanJoinAllSpaces` | `gtk_window_stick` | ignored |
 | window icon | ignored | `_NET_WM_ICON` on X11, `gdk_toplevel_set_icon_list` on Wayland | `WM_SETICON` at the window's DPI |
 | URL schemes | Info.plist (`urlSchemes`); `RegisterURLScheme` makes the app the default handler | desktop entry + `mimeapps.list` | `HKCU\Software\Classes` |
-| downloads | `shouldPerformDownload`, non-displayable or attachment responses → `WKDownload` delegate | `download-started` / `decide-destination` on the web context; response policy for attachments | `DownloadStarting` (`ICoreWebView2_4`), replacing WebView2's download UI |
+| downloads | `shouldPerformDownload`, non-displayable or attachment responses, and the context menu's (private `_webView:contextMenuDidCreateDownload:`; an App Store build takes its items out) → `WKDownload` delegate | `download-started` / `decide-destination` on the web context; response policy for attachments | `DownloadStarting` (`ICoreWebView2_4`), replacing WebView2's download UI |
 | download controls (`ControlDownload`, linked by the first call: `LinkDownloadControls`) | progress by KVO of the `WKDownload`'s `progress`, held (retained) from then on; `cancel:`, whose end the backend reports; no pause (`ErrUnsupported`) | progress from `notify::estimated-progress`, received bytes of the response's content length; `webkit_download_cancel`; no pause | the `ICoreWebView2DownloadOperation` kept from then on: `BytesReceivedChanged`, `Pause` (interrupted as user-paused), `Resume`, `Cancel` |
 | Cookies | the session's `WKWebsiteDataStore`'s `WKHTTPCookieStore`, URLs matched in Go (`platform.CookieMatchesURL`), `Set` through `NSHTTPCookie`'s parser with a stand-in name and value; `Clear` with `removeDataOfTypes:` | the session's `WebKitNetworkSession`'s `WebKitCookieManager` (`get_cookies` for a URL), kept in `cookies.sqlite` of the user data directory, or of a persistent session's directory (`set_persistent_storage`, as WebKitGTK keeps them in memory otherwise); libsoup 3; `Clear` with `webkit_website_data_manager_clear` | `ICoreWebView2CookieManager` (`ICoreWebView2_2`) of a web view of the session's profile showing a page, a window's or one in native UI, or while there is none of a hidden web view of the profile in the app window, closed once one shows a page, once an ephemeral session's store closes, or once no call needed it for 5 s and closing it loses no cookie (a `GetCookies` finds no session cookie, nor any of an InPrivate profile, which go with WebView2's processes); a window's first navigation waits for the calls under way; `ClearBrowsingData` goes the same way; changes are polled with `GetCookies` until they show, failing after 2 s; `GetCookies(uri)`, `DeleteAllCookies`; `put_Expires` called with `comCallFloat` |
 | content rules | the default `WKContentRuleListStore`, which keeps compiled lists under an identifier of the id and a hash of the rules (looked up first, the id's others removed), on each window's `WKUserContentController`; the store's reason for a failure is in `NSHelpAnchorErrorKey` | a `WebKitUserContentFilterStore` in `content-rules` of the user data directory (2.24+), on each window's `WebKitUserContentManager` | matched in Go (`internal/contentrules`, indexed by the domains of `url-filter`s and four bytes of their literals) from `WebResourceRequested` with a `*` filter, blocked pages answered with an empty 403 and other blocked requests with a redirect to `data:`, which Chromium fails as a network error; WebSocket handshakes never reach it; `css-display-none` rules as a style sheet a document-creation script adopts, kept when the page sets `adoptedStyleSheets`; parsed on a goroutine, nothing kept |

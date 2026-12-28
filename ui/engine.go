@@ -292,6 +292,12 @@ type engine struct {
 	// focusLost says the node with the focus went (retire), which the
 	// next frame tells.
 	focusLost bool
+	// focusSeq counts focus transitions so a re-entrant setFocus supersedes
+	// an outer one; focusDepth and focusOrigin keep the outermost transition's
+	// starting node for wakeFocus and focusMoved.
+	focusSeq    uint64
+	focusDepth  int
+	focusOrigin nodeID
 	// scopeFocus is the Selectable container whose text has the focus,
 	// which a press on the text gave it (selScope.pointer): the focus
 	// goes back to it as the text goes, is disabled or hidden.
@@ -2205,6 +2211,10 @@ func (el Element) OnPress(fn func(down bool)) Element {
 
 // OnPointer runs fn with the presses, moves and releases of the pointer
 // on the element. A press on it captures the pointer until its release.
+// On a touch screen, a finger that goes on to swipe along an axis the
+// element does not claim (DragAxis, DragWhere) scrolls what scrolls
+// around it, whatever its shape; with nothing scrolling around it, the
+// drag is the element's, as a mouse's is (#4416).
 //
 // fn runs before what the element did with the pointer already, which
 // still runs after it, as Base UI merges an app's handlers with its

@@ -960,6 +960,7 @@ type OpenFiles struct {
 	Multiple    bool
 	Directories bool
 	Extensions  []string
+	MIMETypes   []string
 }
 
 func (m *OpenFiles) Encode(w *Writer) {
@@ -968,6 +969,7 @@ func (m *OpenFiles) Encode(w *Writer) {
 	w.Bool(m.Multiple)
 	w.Bool(m.Directories)
 	w.Strings(m.Extensions)
+	w.Strings(m.MIMETypes)
 }
 
 // Wait reports whether the caller waits for the host to run it.
@@ -1597,28 +1599,33 @@ func (m *SetCursor) Encode(w *Writer) {
 // Wait reports whether the caller waits for the host to run it.
 func (*SetCursor) Wait() bool { return false }
 
-// AccessibilityChanged is the tree of accessible elements changed; Focus names the one with the focus.
+// AccessibilityChanged is the tree of accessible elements changed; Focus names the one with the focus, and Layout is whether elements came, went or moved, or the focus did, rather than only what they say.
 type AccessibilityChanged struct {
-	ID    int
-	Focus int
+	ID     int
+	Focus  int
+	Layout bool
 }
 
 func (m *AccessibilityChanged) Encode(w *Writer) {
 	w.Uvarint(CallAccessibilityChanged)
 	w.Int(m.ID)
 	w.Int(m.Focus)
+	w.Bool(m.Layout)
 }
 
 // Wait reports whether the caller waits for the host to run it.
 func (*AccessibilityChanged) Wait() bool { return false }
 
+// Announce is a text for the screen reader to read out: after what it is reading, or at once with Interrupt, as an alert's.
 type Announce struct {
-	Text string
+	Text      string
+	Interrupt bool
 }
 
 func (m *Announce) Encode(w *Writer) {
 	w.Uvarint(CallAnnounce)
 	w.String(m.Text)
+	w.Bool(m.Interrupt)
 }
 
 // Wait reports whether the caller waits for the host to run it.
@@ -3171,7 +3178,7 @@ func (m *AccessibilityTreeReply) Encode(w *Writer) {
 	w.Bytes(m.Nodes)
 }
 
-// AccessibilityActionEvent is an assistive technology's action on an element: "press", "increment", "decrement", "focus", "scrollForward", ….
+// AccessibilityActionEvent is an assistive technology's action on an element: "press", "increment", "decrement", "focus", "scrollIntoView", "scrollDown", ….
 type AccessibilityActionEvent struct {
 	ID     int
 	Node   int
