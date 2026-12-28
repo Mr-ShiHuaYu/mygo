@@ -89,10 +89,15 @@ var TestUsePortalShortcuts = linuxgtk3.TestUsePortalShortcuts
 var TestWatchMenuItem = linuxgtk3.TestWatchMenuItem
 var TestWheelSurface = linuxgtk3.TestWheelSurface
 var TestWindowTitle = linuxgtk3.TestWindowTitle
+var TestX11AddProtocol = linuxgtk3.TestX11AddProtocol
 var TestX11Hints = linuxgtk3.TestX11Hints
+var TestX11InputFocus = linuxgtk3.TestX11InputFocus
 var TestX11Primary = linuxgtk3.TestX11Primary
 var TestX11Selection = linuxgtk3.TestX11Selection
+var TestX11SendTakeFocus = linuxgtk3.TestX11SendTakeFocus
+var TestX11SetInputFocus = linuxgtk3.TestX11SetInputFocus
 var TestX11StuckOwner = linuxgtk3.TestX11StuckOwner
+var TestX11WindowID = linuxgtk3.TestX11WindowID
 
 var TestTitleBarCompositor = linuxgtk3.TestTitleBarCompositor
 

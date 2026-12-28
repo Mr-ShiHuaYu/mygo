@@ -462,9 +462,12 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   the window's map handler adds the states again before any call that
   waits on the server, so that the window manager reads them with the
   map, and sends them as messages too (`x11Mapped`); the layout and
-  GDK's property notifies of `WM_HINTS` and `WM_NORMAL_HINTS` bring back
-  the input hint of a window that never takes the keyboard and the
-  maximum size and aspect ratio (`keepX11Input`, `keepX11SizeHints`).
+  GDK's property notifies of `WM_HINTS`, `WM_PROTOCOLS` and `WM_NORMAL_HINTS`
+  bring back the no-input model (`WM_HINTS.input = False` without
+  `WM_TAKE_FOCUS`) of a window that never takes the keyboard and the
+  maximum size and aspect ratio (`keepX11Input`, `keepX11Protocols`,
+  `keepX11SizeHints`), and `xevent` drops `WM_TAKE_FOCUS` client messages
+  for it.
   A window shown without the keyboard (`ShowInactive`) maps with a
   `_NET_WM_USER_TIME` of 0 (`mapsInactive`), which GDK keeps, as the
   input hint can't say it then. The frame's extents are known once the window manager
@@ -1208,6 +1211,16 @@ gained one field, `SurfaceNative.Canvas`.
 - **Themes**: `IsDark` and `Preferences` read `matchMedia`, whose changes
   call `ThemeChanged`; the root's `data-mygo-theme` (watched by a
   `MutationObserver`) chooses the appearance over the media's. `ShowMessageBox` uses `alert` and `confirm`.
+- **State restoration** (`state.go`): `Backend` implements `restore.go`'s
+  optional `stateBackend` interface (`ReadState`, `WriteState`,
+  `WatchState`) and `StartedHidden`. `App.OnSaveState` registers
+  `visibilitychange`, `pagehide` and `pageshow` listeners once ready: hiding
+  or unloading saves base64-encoded bytes to `sessionStorage` under
+  `"mygo:state"`, and returning to sight forgets them so a crash while
+  visible does not revive stale state. `App.RestoredState` reads and clears
+  the entry on start (leaving it until shown when the tab opened hidden).
+  Storage errors (blocked storage, quota exceeded) are ignored; apps that do
+  not call `KeepState`, `OnSaveState` or `RestoredState` link none of it.
 - **History** (`ui/router_js.go`): the first `ui.Router` a window (not a
   `Tester`) shows that allows it (`HistoryMode` other than `HistoryMemory`)
   claims the tab's history through `getBrowserHistory` (nil elsewhere). Its
@@ -1226,7 +1239,12 @@ gained one field, `SurfaceNative.Canvas`.
   browser's own buttons goes to the entry of its number; one just before
   the router's first or after its last, as after a reload (which takes
   the number of the browser's entry for the router's), becomes the
-  router's; a fragment typed in, without a state, is pushed.
+  router's; a fragment typed in, without a state, is pushed. While an
+  overlay that Escape closes (a sheet, dialog, popover or menu, not a
+  no-input tooltip) is open above the router, a browser Back closes it
+  and `sync` returns the browser to the current entry instead of
+  navigating the page under it, and a modal layer holds both Back and
+  Forward from changing the page.
 
 ### Phones (`internal/mobile`)
 
@@ -3051,7 +3069,14 @@ as in Tauri:
   but on KWin, which activates such a surface as it maps, none until the
   first press on it (`layerPressed`, KWin then activating it), as an
   exclusive one would take the keyboard from the app the user types in
-  (`layerMode`). Neither Linux nor Windows shows the application menu in
+  (`layerMode`). `Blur` releases a focusable layer surface's keyboard
+  focus without hiding it (`layerBlurMode`): on KWin (and before
+  gtk-layer-shell 0.6) it drops to none and waits for the next press; on
+  other compositors an active surface drops to none until the compositor
+  sends keyboard leave (`layerBlurred`), then restores on-demand mode so
+  both exclusive and click-focused surfaces release focus and stay
+  single-click focusable, while an inactive surface moves to on-demand.
+  Neither Linux nor Windows shows the application menu in
   a panel. A frameless window that is `AlwaysOnTop` and
   `SkipTaskbar`, nobody's child (`overlayWindow`), is a surface of the
   overlay layer too where it can be (`initOverlay`), since Wayland ignores
@@ -3063,7 +3088,13 @@ as in Tauri:
   resizes toplevels only, so a layer surface follows the pointer itself
   (`moveLayer`), through its margins and size, as `StartDrag` or a press
   on the page's edges starts, and reports each move (`Moved`), which
-  Wayland reports for no other window. A resize stops the edges it moves
+  Wayland reports for no other window. It binds `zwp_relative_pointer_v1`
+  lazily through `libwayland-client` so drags and west/north resizes follow
+  unshifted logical deltas (clamped to the outputs' geometries at screen
+  edges), avoiding both Sway's initial-origin implicit grab coordinates and
+  asynchronous commit lag on compositors that rebase `wl_pointer.motion`,
+  falling back to surface-local coordinates when no relative motion arrives.
+  A resize stops the edges it moves
   at the work area of the surface's output (`layerResize`), as window
   managers stop a toplevel's, which under Wayland, whose compositors keep
   the work area to themselves, is the whole output. GTK draws no shadow around it
@@ -3846,10 +3877,11 @@ closed window is retained.
   (`Context.Announce`, toasts, routers): `AXAnnouncementRequested` posted
   on the application with a medium priority on macOS,
   `gtk_accessible_announce` (GTK 4.14), which AT-SPI carries as
-  `Object:Announcement`, on Linux, and on Windows a polite live region at
-  the end of the tree holding the text, raising `LiveRegionChanged`, as
-  Flutter's alerts: `UiaRaiseNotificationEvent` returned `S_OK` but its
-  events reached no client, unlike the provider's automation events.
+  `Object:Announcement`, on Linux, and on Windows UI Automation's native
+  `Notification` event (`NotificationKind_Other`): announcements use
+  `NotificationProcessing_All`; where the API is absent, Windows 10 before
+  1709 uses a polite live region at the end of the tree and raises
+  `LiveRegionChanged`. Alerts always use an assertive live region.
   Statuses, as toasts, are polite live regions too (`LiveSetting`).
   Widgets of an app's own set what the bases set with element methods
   (`Checked`, `Mixed`, `Expanded`, `Value`, `Range`, `Level`,
@@ -4667,8 +4699,10 @@ closed window is retained.
   on Linux, GTK's `gtk-enable-animations` and the settings portal (or GNOME's
   settings). Pointing-device capabilities (`Pointer`, `AnyPointer`, `NoHover`,
   `NoAnyHover`) come from media queries in browsers, `gdk_seat_get_slaves` on
-  Linux, and `SM_MOUSEPRESENT`/`SM_DIGITIZER`/`SM_CONVERTIBLESLATEMODE` on
-  Windows. Changes arrive through `Handler.ThemeChanged`; `ui` forwards
+  Linux, `SM_MOUSEPRESENT`/`SM_DIGITIZER`/`SM_CONVERTIBLESLATEMODE` on
+  Windows, and `InputDevice` on Android; iOS has a touch screen, and a mouse,
+  a trackpad or a pen once one hovers over native UI, as UIKit does not tell
+  before. Changes arrive through `Handler.ThemeChanged`; `ui` forwards
   `ReduceMotion`, `ReduceTransparency`, and `HighContrast` into
   `Context.Preferences` and `motion`, while `mygo` exposes
   `Theme.Preferences()` and injects `--mygo-accent` / `--mygo-text-scale` and
@@ -5947,11 +5981,16 @@ closed window is retained.
     `internal/raster` and costs as much memory as a driver.
     `MYGO_GPU_DEVICE` picks a device by index or by part of its name;
     otherwise the renderer takes the first GPU in Vulkan's order, as GTK's
-    Vulkan renderer does, so that GTK composites frames drawn on its own
-    GPU: on a laptop with two, a frame drawn on the other GPU crosses
-    between them in the linear format, which NVIDIA's driver fails to
-    import from an Intel GPU. Mesa's device-select layer puts the
-    compositor's GPU first in both processes' lists. A window's
+    Vulkan renderer does, preferring one that shares a non-linear DMA-BUF
+    modifier with GTK when more than one GPU is present, so that GTK
+    composites frames drawn on its own GPU: on a laptop with two, a frame
+    drawn on the other GPU crosses between them in the linear format,
+    which NVIDIA's driver fails to import from an Intel GPU and Hyprland
+    rejects for offload on NVIDIA. `createInstance` enables the same
+    window-system surface extension as GTK (`VK_KHR_surface` plus
+    `VK_KHR_wayland_surface` on Wayland or `VK_KHR_xlib_surface` on X11,
+    when available) so Mesa's device-select layer puts the compositor's
+    GPU first in both instances' lists. A window's
     frames are DMA-BUFs (`dmabuf.go`): the renderer exports a few images
     once, of a DRM format and modifier both GDK and the device take, draws
     a frame into one the toolkit released, only where it changed since

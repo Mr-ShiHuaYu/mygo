@@ -206,6 +206,7 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 	b.nextID++
 	w := &window{b: b, id: b.nextID, h: h, opts: o, autoHideMenu: o.AutoHideMenu}
 	data := ptr(w.id)
+	b.installX11ProtocolFilter()
 
 	typ := int32(0) // GTK_WINDOW_TOPLEVEL
 	if o.Flyout != nil && o.Flyout.Tray == nil {
@@ -1871,8 +1872,11 @@ func initWindowCallbacks() {
 		}
 	})
 	cbWindowRealize = purego.NewCallback(func(widget, data ptr) {
-		if w := b().window(data); w != nil && w.shapesInput() {
-			w.applyInputShape(true)
+		if w := b().window(data); w != nil {
+			if w.shapesInput() {
+				w.applyInputShape(true)
+			}
+			w.keepX11Protocols()
 		}
 	})
 	cbWindowMap = cbWindowRealize

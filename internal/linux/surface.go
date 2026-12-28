@@ -627,6 +627,21 @@ func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []
 	s.show(gdkMemoryBuilderBuild(b), width, height)
 }
 
+// DisplayBackend reports the windowing system GTK opened ("wayland" or
+// "x11"), so the Vulkan renderer enables the same surface instance
+// extension as GTK and Mesa's device-select layer orders the GPUs
+// identically for both.
+func (s *surface) DisplayBackend() string {
+	switch {
+	case s.w.b.onWayland:
+		return "wayland"
+	case s.w.b.onX11:
+		return "x11"
+	default:
+		return ""
+	}
+}
+
 // DMABUFFormats returns the formats and modifiers of DMA-BUFs GTK shows:
 // those its renderer imports, and the linear ones it maps.
 func (s *surface) DMABUFFormats() []platform.DMABUFFormat {
@@ -924,8 +939,10 @@ func (s *surface) event(event ptr) bool {
 		if typ == gdkButtonPress {
 			// A press stops the coasting, as it does in GTK's views.
 			s.kinetic.stop()
-		}
-		if typ == gdkButtonPress && s.w.edgeEvent(event, typ) {
+			if s.w.edgeEvent(event, typ) {
+				return true
+			}
+		} else if s.w.edgeRelease(event) {
 			return true
 		}
 		return s.buttonEvent(typ, event)
@@ -954,6 +971,8 @@ func (s *surface) event(event ptr) bool {
 		s.pinchEvent(event)
 		return true
 	case gdkGrabBroken:
+		s.w.dragPending = false
+		s.w.endLayerMove()
 		s.grabBroken()
 	}
 	return false

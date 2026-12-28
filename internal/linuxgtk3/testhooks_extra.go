@@ -392,15 +392,20 @@ func TestTrayPixmaps() []TrayPixmap {
 // X11Hints are what a window's X window tells the window manager, as its
 // properties are on the server.
 type X11Hints struct {
-	OK       bool
-	States   []string
-	Desktop  int64
-	Input    bool
-	HasInput bool
-	UserTime int64
-	MaxSize  [2]int
-	Aspect   [4]int
-	Scale    int
+	OK        bool
+	States    []string
+	Protocols []string
+	Desktop   int64
+	Input     bool
+	HasInput  bool
+	UserTime  int64
+	MaxSize   [2]int
+	Aspect    [4]int
+	// MotifFunctions is the functions word of _MOTIF_WM_HINTS, and
+	// HasMotifFunctions whether MWM_HINTS_FUNCTIONS is set.
+	MotifFunctions    uint64
+	HasMotifFunctions bool
+	Scale             int
 }
 
 const (
@@ -443,6 +448,11 @@ var x11Hooks struct {
 	getWMSize     func(dpy ptr, w uint64, hints *xSizeHints, supplied *int64) int32
 	pending       func(dpy ptr) int32
 	queryTree     func(dpy ptr, w uint64, root, parent *uint64, children *ptr, n *uint32) int32
+	getFocus      func(dpy ptr, focus *uint64, revertTo *int32) int32
+	setFocus      func(dpy ptr, focus uint64, revertTo int32, time uint64) int32
+	sendEvent     func(dpy ptr, w uint64, propagate int32, mask int64, ev *uint64) int32
+	changeProp    func(dpy ptr, w, prop, typ uint64, format, mode int32, data *uint64, n int32) int32
+	flushX        func(dpy ptr) int32
 }
 
 func loadX11Hooks() bool {
@@ -458,7 +468,12 @@ func loadX11Hooks() bool {
 			bind(lib, &x11Hooks.getWMHints, "XGetWMHints") &&
 			bind(lib, &x11Hooks.getWMSize, "XGetWMNormalHints") &&
 			bind(lib, &x11Hooks.pending, "XPending") &&
-			bind(lib, &x11Hooks.queryTree, "XQueryTree")
+			bind(lib, &x11Hooks.queryTree, "XQueryTree") &&
+			bind(lib, &x11Hooks.getFocus, "XGetInputFocus") &&
+			bind(lib, &x11Hooks.setFocus, "XSetInputFocus") &&
+			bind(lib, &x11Hooks.sendEvent, "XSendEvent") &&
+			bind(lib, &x11Hooks.changeProp, "XChangeProperty") &&
+			bind(lib, &x11Hooks.flushX, "XFlush")
 	})
 	return x11Hooks.ok
 }
@@ -525,6 +540,12 @@ func TestX11Hints(handle uintptr) X11Hints {
 			x11Hooks.free(p)
 		}
 	}
+	for _, a := range xCardinals(dpy, id, "WM_PROTOCOLS") {
+		if p := x11Hooks.atomName(dpy, a); p != 0 {
+			h.Protocols = append(h.Protocols, goStr(p))
+			x11Hooks.free(p)
+		}
+	}
 	if d := xCardinals(dpy, id, "_NET_WM_DESKTOP"); len(d) == 1 {
 		h.Desktop = int64(uint32(d[0]))
 	}
@@ -553,7 +574,172 @@ func TestX11Hints(handle uintptr) X11Hints {
 			h.Aspect = [4]int{int(size.minAspectX), int(size.minAspectY), int(size.maxAspectX), int(size.maxAspectY)}
 		}
 	}
+	// _MOTIF_WM_HINTS: flags, functions, decorations, input mode, status.
+	if mwm := xCardinals(dpy, id, "_MOTIF_WM_HINTS"); len(mwm) >= 5 && mwm[0]&1 != 0 {
+		h.HasMotifFunctions, h.MotifFunctions = true, mwm[1]
+	}
 	return h
+}
+
+// TestX11WindowID returns the X window ID of handle, or 0 off X11.
+func TestX11WindowID(handle uintptr) uint64 {
+	w := windowByHandle(handle)
+	if w == nil {
+		return 0
+	}
+	_, id := windowXID(w)
+	return id
+}
+
+// TestX11InputFocus returns the X window that currently holds the X11
+// keyboard input focus (XGetInputFocus), or 0 off X11. GTK 3 gives the
+// focus to a helper child of its toplevel window (the _NET_WM_USER_TIME
+// window), and the window manager may put it back there, so a focus on a
+// descendant of one of the backend's windows is reported as that window.
+func TestX11InputFocus() uint64 {
+	dpy := xDisplay()
+	if dpy == 0 || !loadX11Hooks() || x11Hooks.getFocus == nil {
+		return 0
+	}
+	var focus uint64
+	var revertTo int32
+	x11Hooks.getFocus(dpy, &focus, &revertTo)
+	return x11FocusedWindow(dpy, focus)
+}
+
+// x11FocusedWindow returns the backend window that focus belongs to: focus
+// itself when it is one, the ancestor that is one when focus is a child of
+// it, and focus unchanged otherwise.
+func x11FocusedWindow(dpy ptr, focus uint64) uint64 {
+	if focus == 0 || theBackend == nil || theBackend.x11ID == nil {
+		return focus
+	}
+	x := focus
+	for range 4 {
+		for _, w := range theBackend.windows {
+			if w == nil || w.closed || w.win == 0 {
+				continue
+			}
+			if gdkWin := gtkWidgetGetWindow(w.win); gdkWin != 0 && uint64(theBackend.x11ID(gdkWin)) == x {
+				return x
+			}
+		}
+		if x11Hooks.queryTree == nil {
+			break
+		}
+		var root, parent uint64
+		var children ptr
+		var n uint32
+		if x11Hooks.queryTree(dpy, x, &root, &parent, &children, &n) == 0 {
+			break
+		}
+		if children != 0 && n > 0 {
+			x11Hooks.free(children)
+		}
+		if parent == 0 || parent == root {
+			break
+		}
+		x = parent
+	}
+	return focus
+}
+
+// TestX11SetInputFocus gives the X11 keyboard input focus to handle's X
+// window, for tests running on a bare X server without a window manager.
+func TestX11SetInputFocus(handle uintptr) {
+	w := windowByHandle(handle)
+	dpy := xDisplay()
+	if w == nil || dpy == 0 || !loadX11Hooks() || x11Hooks.setFocus == nil {
+		return
+	}
+	_, id := windowXID(w)
+	if id == 0 {
+		return
+	}
+	const revertToParent = 2
+	if x11.ok && x11.errorTrapPush != nil && x11.errorTrapPop != nil {
+		x11.errorTrapPush(gdkDisplayGetDefault())
+		defer x11.errorTrapPop(gdkDisplayGetDefault())
+	}
+	x11Hooks.setFocus(dpy, id, revertToParent, 0)
+	x11Hooks.flushX(dpy)
+	// A running EWMH window manager (KWin, ukui-kwin on Kylin) keeps its
+	// own active window; ask it to activate this one too, so that mapping
+	// a window that shows inactive does not put the focus back on the
+	// previously active window.
+	if root := x11.defaultRoot(dpy); root != 0 && x11Hooks.sendEvent != nil {
+		var ts uint64
+		if loadWMX11() && wmX11.serverTime != nil {
+			if gdkWin := gtkWidgetGetWindow(w.win); gdkWin != 0 {
+				ts = uint64(wmX11.serverTime(gdkWin))
+			}
+		}
+		var ev [24]uint64
+		b := unsafe.Pointer(&ev[0])
+		*(*int32)(b) = 33 // ClientMessage
+		*(*int32)(unsafe.Add(b, 16)) = 1
+		*(*ptr)(unsafe.Add(b, 24)) = dpy
+		*(*uint64)(unsafe.Add(b, 32)) = id // the window being activated
+		*(*uint64)(unsafe.Add(b, 40)) = xAtom(dpy, "_NET_ACTIVE_WINDOW")
+		*(*int32)(unsafe.Add(b, 48)) = 32
+		*(*uint64)(unsafe.Add(b, 56)) = 1 // source indication: application
+		*(*uint64)(unsafe.Add(b, 64)) = ts
+		*(*uint64)(unsafe.Add(b, 72)) = 0 // the window
+		const substructureNotify, substructureRedirect = 1 << 19, 1 << 20
+		x11Hooks.sendEvent(dpy, root, 0, substructureNotify|substructureRedirect, &ev[0])
+		x11Hooks.flushX(dpy)
+	}
+}
+
+// TestX11SendTakeFocus sends a WM_PROTOCOLS/WM_TAKE_FOCUS ClientMessage
+// directly to handle's X window, as ICCCM window managers do.
+func TestX11SendTakeFocus(handle uintptr) {
+	w := windowByHandle(handle)
+	dpy := xDisplay()
+	if w == nil || dpy == 0 || !loadX11Hooks() || x11Hooks.sendEvent == nil {
+		return
+	}
+	_, id := windowXID(w)
+	if id == 0 {
+		return
+	}
+	var ev [24]uint64
+	b := unsafe.Pointer(&ev[0])
+	*(*int32)(b) = 33 // ClientMessage
+	*(*int32)(unsafe.Add(b, 16)) = 1
+	*(*ptr)(unsafe.Add(b, 24)) = dpy
+	*(*uint64)(unsafe.Add(b, 32)) = id
+	*(*uint64)(unsafe.Add(b, 40)) = xAtom(dpy, "WM_PROTOCOLS")
+	*(*int32)(unsafe.Add(b, 48)) = 32
+	*(*uint64)(unsafe.Add(b, 56)) = xAtom(dpy, "WM_TAKE_FOCUS")
+	*(*uint64)(unsafe.Add(b, 64)) = 0 // CurrentTime
+	if x11.ok && x11.errorTrapPush != nil && x11.errorTrapPop != nil {
+		x11.errorTrapPush(gdkDisplayGetDefault())
+		defer x11.errorTrapPop(gdkDisplayGetDefault())
+	}
+	x11Hooks.sendEvent(dpy, id, 0, 0, &ev[0])
+	x11Hooks.flushX(dpy)
+}
+
+// TestX11AddProtocol appends protocol to handle's WM_PROTOCOLS property,
+// simulating a rewrite of WM_PROTOCOLS.
+func TestX11AddProtocol(handle uintptr, protocol string) {
+	w := windowByHandle(handle)
+	dpy := xDisplay()
+	if w == nil || dpy == 0 || !loadX11Hooks() || x11Hooks.changeProp == nil {
+		return
+	}
+	_, id := windowXID(w)
+	if id == 0 {
+		return
+	}
+	const (
+		xaAtom         = 4
+		propModeAppend = 2
+	)
+	atom := xAtom(dpy, protocol)
+	x11Hooks.changeProp(dpy, id, xAtom(dpy, "WM_PROTOCOLS"), xaAtom, 32, propModeAppend, &atom, 1)
+	x11Hooks.flushX(dpy)
 }
 
 // x11Selection reads an X selection from a connection apart from GDK's,
