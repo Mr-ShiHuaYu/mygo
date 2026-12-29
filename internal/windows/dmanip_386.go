@@ -9,6 +9,10 @@ package windows
 
 const wmPointerHitTest = 0x0250 // DM_POINTERHITTEST
 
+// timerDManip is the surface's timer for DirectManipulation updates; 386
+// never arms it, but surface.go handles its WM_TIMER on every arch.
+const timerDManip = 7
+
 type dmViewport struct{}
 
 func newDMViewport(s *surface) *dmViewport { return nil }
@@ -16,3 +20,4 @@ func newDMViewport(s *surface) *dmViewport { return nil }
 func (d *dmViewport) close()               {}
 func (d *dmViewport) resize(w, h int32)    {}
 func (d *dmViewport) hitTest(wp uintptr)   {}
+func (d *dmViewport) updateNow()           {}
