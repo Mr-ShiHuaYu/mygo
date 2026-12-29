@@ -388,6 +388,10 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   resume on another thread, where popping it crashes.
   Delegates and windows are released with `autorelease` from
   `windowWillClose:` because AppKit still uses them while closing.
+- **Text may not be UTF-8**, as a Go string cut at a byte is not:
+  `nsString` puts U+FFFD where it isn't, as `NSString` is nil for such
+  bytes and AppKit raises on a nil title. `cfString` (`internal/text`)
+  does the same for font families and languages.
 - **Blocks.** Completion handlers passed to Apple APIs are created with
   `objc.NewBlock` and released right after the call (the callee copies
   them). Blocks received from Apple (decision and completion handlers) are
@@ -416,6 +420,9 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   left out. Symbols of later GTK
   versions (`gtkMinor`) and WebKitGTK releases are bound optionally and
   feature-detected (`gdkMemoryBuilderNew != nil`).
+  `cs` passes a Go string's bytes as they are, such as a path's; `textCS`,
+  for text people read, and `gVariantNewString` put U+FFFD where they
+  aren't UTF-8, which D-Bus has no strings of.
 - Signals are connected with `g_signal_connect_data`, passing the window
   id as user data; `Backend.window(data)` resolves it and ignores closed
   windows. A callback must take the arguments the signal's C signature
@@ -436,12 +443,17 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   and drops asynchronously: the calls of `platform` that return their
   answer run the main loop until it comes (`runModal`, `awaitDialog`,
   `await`), as GTK 3's `gtk_dialog_run` and wait functions did.
-- `Init` names the program after its executable (`g_set_prgname`) before
-  `gtk_init_check`, which would name it after `argv[0]`: GTK names the
-  class of the windows and the app id after the program, as the desktop
+- `Init` names the program after its slug, which the CLI links into its
+  builds (`packageSlug`), else after its executable (`g_set_prgname`),
+  before `gtk_init_check`, which would name it after `argv[0]`: GTK names
+  the class of the windows and the app id after the program, as the desktop
   entry does (`StartupWMClass`), and WebKitGTK the directories of the
   pages' data. Started through a link of another name, as `linux.command`
-  puts in `/usr/bin`, the app is then the same program. An app that named
+  puts in `/usr/bin`, the app is then the same program, and so it is where
+  a package renames the executable, as Nix's wrappers do to
+  `.my-app-wrapped`, or runs it through the dynamic loader. What names the
+  desktop entry to the desktop (`desktopEntryID`: portals, media controls,
+  launcher badges) reads the same name. An app that named
   the program itself before `Run` (`g_set_prgname`), as one does to give
   its windows the reverse-DNS ID of its desktop entry, keeps its name:
   GLib leaves the name unset until `gtk_init_check`, so `Init` names the
@@ -617,16 +629,22 @@ by `mygo build` with `mygo_noinspector`) leave out its downloader and
   methods, so the linker keeps every exported method of the types stored
   in interfaces, which put 78 KB of the bridge in `examples/hello`.
 - `gpu.go` sets GTK's renderer before GTK starts, unless the user set
-  `GSK_RENDERER`, `GDK_DISABLE` or `GDK_DEBUG`: where there is a GPU, GSK's
-  Vulkan renderer, with GDK's OpenGL off (`GDK_DISABLE=gl` from GTK 4.16,
-  `GDK_DEBUG=gl-disable` before) whenever WebKitGTK's DMA-BUF renderer is
-  off (`WEBKIT_DISABLE_DMABUF_RENDERER` set and not `"0"`, the default),
-  so that an app loads one GPU API, the one MyGo's renderer draws with,
-  and neither libEGL's Mesa nor its gallium driver; when WebKitGTK's
-  DMA-BUF renderer is enabled (`App.SetDMABUFRenderer` or
+  `GSK_RENDERER`, `GDK_DISABLE` or `GDK_DEBUG`: where there is a GPU on
+  Wayland, GSK's Vulkan renderer, with GDK's OpenGL off (`GDK_DISABLE=gl`
+  from GTK 4.16, `GDK_DEBUG=gl-disable` before) whenever WebKitGTK's
+  DMA-BUF renderer is off (`WEBKIT_DISABLE_DMABUF_RENDERER` set and not
+  `"0"`, the default), so that an app loads one GPU API, the one MyGo's
+  renderer draws with, and neither libEGL's Mesa nor its gallium driver;
+  when WebKitGTK's DMA-BUF renderer is enabled (`App.SetDMABUFRenderer` or
   `WEBKIT_DISABLE_DMABUF_RENDERER=0`), GDK's OpenGL stays enabled because
   WebKitGTK's `AcceleratedBackingStore` checks `gdk_display_prepare_gl`
-  and drops to CPU rendering without it; without a GPU, or with
+  and drops to CPU rendering without it; on X11 and XWayland with a GPU,
+  `GSK_RENDERER` is left unset so GTK uses its default OpenGL renderer
+  (`GdkX11Display` prefers OpenGL, avoiding `GdkX11VulkanContext` swapchain
+  and frame-timing bugs such as `VK_SUBOPTIMAL_KHR` under scaling) with
+  GDK's Vulkan off (`GDK_DISABLE=vulkan` from GTK 4.16,
+  `GDK_DEBUG=vulkan-disable` before), while MyGo's Vulkan renderer still
+  presents zero-copy DMA-BUFs through EGL; without a GPU, or with
   `MYGO_GPU=0`, GSK's Cairo renderer with GL and Vulkan both off, so that
   Mesa does not draw them on the CPU (lavapipe, llvmpipe), loading LLVM.
   Where there is a GPU it also hides lavapipe from the Vulkan loader
@@ -837,6 +855,15 @@ serves StatusNotifierItem and dbusmenu over D-Bus itself.
   User data lives in `%LOCALAPPDATA%\<name>\WebView2`. The direct path applies
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and `WEBVIEW2_USER_DATA_FOLDER` as
   the loader does; it does not read the channel variables or policy keys.
+- **WebView2's browser process.** The web views of an environment share it,
+  and when it crashes or is killed (`ProcessFailed`,
+  `BROWSER_PROCESS_EXITED`) all are closed for good: every call of one
+  fails with `ERROR_INVALID_STATE`, and the host is to make another.
+  `browserExited` lets go of the closed one and reports `browser-exited`,
+  and the next navigation the app asks for, or `Reload`, makes a new one
+  (`navigate`), which `setUp` sets up from what the window keeps, so what a
+  window method sets has to be kept there too. One that has shown no page
+  yet is made again by itself.
 - **Without WebView2 (`mygo_nowebview`).** What creates the environment
   (`startEnvironment`, `createEnvironment`, the loader and the runtime's
   lookup, `WebViewAvailable`) is in `webview2_env.go`, the only file
@@ -1119,7 +1146,10 @@ gained one field, `SurfaceNative.Canvas`.
   set before each frame to the frame's size, `ceil(width × scale)` as
   package ui computes it. `RequestFrame` asks `requestAnimationFrame`;
   `Occluded` is `document.hidden`, where browsers give no frames, and
-  `visibilitychange` brings `SurfaceShown`, or `SurfaceHidden`.
+  `visibilitychange` brings `SurfaceShown`, or `SurfaceHidden`. A window
+  is in full screen while the browser shows its element there, as
+  `fullscreenchange` says: nothing else on the page shows then, so the
+  menus go in the element.
 - **Drawing.** The canvas's WebGL 2 context (`gl.NewContext`: premultiplied
   alpha, no depth, stencil or antialiasing) is current while a frame is
   handled, as the GL renderer expects of a context, and
@@ -1231,7 +1261,9 @@ gained one field, `SurfaceNative.Canvas`.
   The router moves at once and `sync` has the tab follow: it writes the
   entries the tab lacks (`routeEntry.inTab`) and goes to the one shown,
   waiting for the `popstate` of each `history.go`, as browsers go through
-  their history later. In browsers `maxHistory` is 50, as many as they keep, and
+  their history later. WebKit throws at more than 100 changes of the history
+  in 10 seconds, so past 60 at once the tab follows every 750 ms, to where
+  the router is by then (`mayWrite`). In browsers `maxHistory` is 50, as many as they keep, and
   the router drops the entries they forgot (`forget`), counted with the
   Navigation API where there is one: Chrome keeps a page from before the app
   and forgets the app's own that the user did nothing at. So what `Router.BeforeNavigate` refuses or
@@ -2686,10 +2718,10 @@ as in Tauri:
   is there, fails or closes): AppKit leaves the window on a Space that
   does not show where the Dock icon hides meanwhile (#2642).
 - Deep links (`deeplink.go`). `mygo build` and `mygo dev` link the name,
-  version, identifier and `urlSchemes` of the configuration into the binary
-  (`-X …packageName=…`), which is how Linux builds know them (`IsPackaged`,
-  `Name`, `Version`) and every platform knows which launch arguments are
-  deep links. URLs of those schemes, and of ones registered with
+  version, identifier and `urlSchemes` of the configuration into the binary,
+  and on Linux its slug (`-X …packageName=…`), which is how Linux builds
+  know them (`IsPackaged`, `Name`, `Version`) and every platform knows
+  which launch arguments are deep links. URLs of those schemes, and of ones registered with
   `RegisterURLScheme`, reach `OnOpenURL`: from Apple Events on macOS, from
   the launch arguments once the app is ready, and from the arguments a
   second instance forwards. `RegisterURLScheme` writes
@@ -2877,13 +2909,14 @@ as in Tauri:
 - Downloads (`downloads.go`): links with `download`, and responses a page
   cannot show or that are attachments, become downloads. `OnWillDownload`
   gets the URL, the suggested name and a default path in Downloads (a
-  unique name), which it may change or cancel; `OnDownloadDone` reports
-  the result. WebKit cannot turn what a custom scheme handler serves into a
-  download, and WebView2 would fetch it over the network, so those, links
-  and responses alike, are canceled and the core serves the URL through the
-  scheme's handler into the file (`SchemeDownload`), which its
-  `Content-Disposition` or its URL names: WebKit does not tell the name in a
-  link's `download`. A handler that panics there fails the
+  name that no file has, nor a download that still runs, whose file may
+  not be there yet), which it may change or cancel; `OnDownloadDone`
+  reports the result. WebKit cannot turn what a custom scheme handler
+  serves into a download, and WebView2 would fetch it over the network, so
+  those, links and responses alike, are canceled and the core serves the
+  URL through the scheme's handler into the file (`SchemeDownload`), which
+  its `Content-Disposition` or its URL names: WebKit does not tell the
+  name in a link's `download`. A handler that panics there fails the
   download, as it gives a 500 to a request: the partial file is removed.
 - Permissions (`permissions.go`): the backends route camera, microphone,
   location and notification requests to `WindowHandler.PermissionRequested`;
@@ -3843,7 +3876,9 @@ closed window is retained.
   actions on them do nothing. A widget keeping its own text tells it
   with `Element.AccessText` (`ui.AccessText`: value, selection in
   runes, placeholder, runs, line boxes relative to the element), which
-  `ui/editor` and `ui/richtext` use too; both convert at the boundary to
+  `ui/editor` and `ui/richtext` use too, for a large text telling a part
+  of it and where that starts (`Start`), by which `clientEditor.accessEdit`
+  selects and replaces in that part; both convert at the boundary to
   `platform.AccessNode`, which stays internal (it is the backends' wire
   format: parent indices, IDs, actions, web views). Inside `ui`, widgets
   describe their node with the unexported `Element.access`; the module's
@@ -4624,7 +4659,7 @@ closed window is retained.
   signals run one binding that sets only the value. `engine.relive` is
   set by the first such element, so apps without link none of it.
 - **Input, focus, and opt-in platform features** (`ui/input.go`,
-  `ui/platform.go`, `ui/touch.go`, `ui/devstate.go`). Hit testing walks
+  `ui/platform.go`, `ui/touch.go`). Hit testing walks
   `engine.layers` top-down then `engine.root` directly on the retained tree,
   skipping clean bounding boxes unless `flagOverflows` is set. Event handlers
   (`OnClick`, `OnKey`, `OnKeyUp`, `OnPointer`, `OnPress`, `OnScroll`,

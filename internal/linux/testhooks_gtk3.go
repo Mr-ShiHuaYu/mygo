@@ -68,6 +68,10 @@ var TestPressKeys = linuxgtk3.TestPressKeys
 var TestPressMenuBar = linuxgtk3.TestPressMenuBar
 var TestPressTitleButton = linuxgtk3.TestPressTitleButton
 var TestProgramName = linuxgtk3.TestProgramName
+
+// TestDesktopEntryID returns the file name of the desktop entry the desktop
+// knows the app by.
+func TestDesktopEntryID() string { return desktopEntryID() }
 var TestResizeCursor = linuxgtk3.TestResizeCursor
 var TestResolvedDark = linuxgtk3.TestResolvedDark
 var TestRestoreKeyboard = linuxgtk3.TestRestoreKeyboard

@@ -698,9 +698,6 @@ type engine struct {
 	// announcing are the texts for screen readers to read out once, which
 	// the next frame's access tree carries (Context.Announce).
 	announcing []string
-	// accessShown, while a Tester reads the tree, is what shows of each of
-	// its nodes, clipped, in the window's DIPs (AccessInfo.Bounds).
-	accessShown *[]Rect
 	// live is what the live regions of the last tree sent held
 	// (access_live.go).
 	live *liveState
@@ -760,8 +757,10 @@ type pointerGesture interface {
 	escape() bool
 	// lifts reports whether id is a source of what the gesture drags,
 	// which a finger held on it lifts (touch.go), and dragging whether
-	// the gesture drags now.
+	// the gesture drags now. lift tells that the finger did: before, its
+	// moves drag nothing.
 	lifts(id nodeID) bool
+	lift()
 	dragging() bool
 	// paint paints over the frame, and beforePaint tells of a frame about
 	// to paint.

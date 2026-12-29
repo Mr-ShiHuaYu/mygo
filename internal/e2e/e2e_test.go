@@ -143,6 +143,10 @@ func TestMain(m *testing.M) {
 		cookieViewApp()
 		return
 	}
+	if os.Getenv("MYGO_E2E_BROWSER_EXIT") == "1" {
+		browserExitApp()
+		return
+	}
 	if os.Getenv("MYGO_E2E_AUTOMATION_APP") == "1" {
 		automationApp()
 		return
@@ -781,6 +785,7 @@ func TestEvalForms(t *testing.T) {
 		{"const xs = [1, 2]; return xs.map(x => x * 3)", "[3 6]"},
 		{"new Promise(r => setTimeout(() => r({ok: true}), 10))", "map[ok:true]"},
 		{"undefined", "<nil>"},
+		{"'a\\u{1f600}'.slice(0, 2)", "a\uFFFD"}, // half of the emoji
 	}
 	for _, c := range cases {
 		v, err := w.Page().Eval(c.code)
