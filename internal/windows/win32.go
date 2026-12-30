@@ -140,6 +140,7 @@ var (
 	procSetForegroundWindow        = user32.NewProc("SetForegroundWindow")
 	procAllowSetForegroundWindow   = user32.NewProc("AllowSetForegroundWindow")
 	procGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
+	procGetGUIThreadInfo           = user32.NewProc("GetGUIThreadInfo")
 	procNotifyWinEvent             = user32.NewProc("NotifyWinEvent")
 	procSetFocus                   = user32.NewProc("SetFocus")
 	procGetFocus                   = user32.NewProc("GetFocus")
@@ -505,6 +506,12 @@ const (
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
+
+type guiThreadInfo struct {
+	Size, Flags                                        uint32
+	Active, Focus, Capture, MenuOwner, MoveSize, Caret uintptr
+	CaretRect                                          rect
+}
 
 type point struct{ X, Y int32 }
 

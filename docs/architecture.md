@@ -1588,6 +1588,9 @@ document start into the main frame. It installs:
   the event at document start, in a script after the bridge, so the first
   page lays out around the controls before it paints; the core sends it
   again when the room changes and once the DOM of any later page is ready.
+  On macOS the room changes as a window sets out into full screen or back
+  (`windowDidResize:`), before AppKit takes the picture of it that it
+  animates.
 - File drops (`Window.OnFileDrop`, `onFileDrop` in mygo-runtime). Unlike
   Tauri, whose native drop handler takes drops away from the page (on
   Windows, HTML5 drag and drop needs it turned off), MyGo leaves the page's
@@ -5877,7 +5880,11 @@ closed window is retained.
     show, and the window kept the last frame stretched to its new size
     (#1044). So does one asked for after a pause, which would otherwise
     draw from the backend's queue (`drawSoon`) in a pass of its own, and
-    not show either. A display link's tick after a frame presented with
+    not show either. A window on its way into full screen or out of it
+    still draws that frame at once, unless one already drew in the same
+    run loop pass, so that the picture AppKit animates shows the content
+    at its new size rather than the last frame stretched to it. A display
+    link's tick after a frame presented with
     the transaction commits it before drawing, as that frame keeps its
     drawable until then, and the next could wait a second for one. The
     main thread never waits for the display: after each frame presented
