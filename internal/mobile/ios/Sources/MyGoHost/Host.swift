@@ -361,6 +361,13 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
         return r
     }
 
+    func clipboardHolds() -> ClipboardHoldsReply {
+        var r = ClipboardHoldsReply()
+        r.text = UIPasteboard.general.hasStrings
+        r.image = UIPasteboard.general.hasImages
+        return r
+    }
+
     func setClipboardText(_ c: SetClipboardTextCall) { UIPasteboard.general.string = c.text }
 
     func openURL(_ c: OpenURLCall) -> OpenURLReply {

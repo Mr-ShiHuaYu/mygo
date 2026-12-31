@@ -134,7 +134,7 @@ func probeDoctor(emit func(doctorCheck)) {
 			if gtk == "" {
 				gtk = gtk3
 			}
-			check("gtk", gtk != "", or(gtk, "GTK 4 not found: install libgtk-4-1 (Debian/Ubuntu) or gtk4 (Fedora, Arch Linux); MyGo needs GTK 4.14 or later (or GTK 3 with linux.gtk3)"))
+			check("gtk", gtk != "", or(gtk, "GTK 4 not found: install libgtk-4-1 (Debian/Ubuntu) or gtk4 (Fedora, Arch Linux); MyGo needs GTK 4.6 or later (or GTK 3 with linux.gtk3)"))
 		}
 		// Native UI draws with Vulkan where a driver has it, else on the
 		// CPU.
