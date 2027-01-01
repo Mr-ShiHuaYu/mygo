@@ -336,6 +336,12 @@ func (ed *editor) autoPair(t string) bool {
 			return sels
 		})
 	}
+	// Markdown fenced code block auto-pairing & consecutive backtick handling.
+	if t == "`" && isMarkdownAutoPairLang(l) {
+		if handled, paired := ed.autoPairMarkdownBacktick(pair); handled {
+			return paired
+		}
+	}
 	// Close it, where what follows allows: the end of the line,
 	// whitespace or a closing bracket, and not inside a string or a
 	// comment for quotes.
@@ -692,6 +698,7 @@ func (ed *editor) backspace() bool {
 	r := &ed.view.text
 	tab := ed.tabSize()
 	var edits []Edit
+	var fenceUpdates []fenceBackspace
 	for _, s := range ed.sels {
 		if !s.empty() {
 			edits = append(edits, Edit{Start: s.start(), End: s.end()})
@@ -718,16 +725,33 @@ func (ed *editor) backspace() bool {
 		// goes together, as Zed's.
 		if l := ed.language(); l != nil && ed.o.autoClose && head == s.head {
 			prev := r.Slice(start, head)
+			matched := false
 			for _, p := range l.AutoClose {
 				if p.Open == prev && r.Slice(head, head+len(p.Close)) == p.Close && ed.autoclosedAt(head, p.Close) {
 					end = head + len(p.Close)
+					matched = true
 					break
+				}
+			}
+			if !matched && prev == "`" && isMarkdownAutoPairLang(l) {
+				if closeStr, n, ok := ed.markdownAutoFenceAt(head); ok {
+					if n == 3 {
+						end = head + len(closeStr)
+						fenceUpdates = append(fenceUpdates, fenceBackspace{selID: s.id, oldClose: closeStr})
+					} else {
+						edits = append(edits, Edit{Start: head + len(closeStr) - 1, End: head + len(closeStr)})
+						fenceUpdates = append(fenceUpdates, fenceBackspace{selID: s.id, oldClose: closeStr, newClose: closeStr[:len(closeStr)-1]})
+					}
 				}
 			}
 		}
 		edits = append(edits, Edit{Start: start, End: end})
 	}
-	return ed.apply(ed.mergeDeletes(edits), editDeleting, nil)
+	ok := ed.apply(ed.mergeDeletes(edits), editDeleting, nil)
+	if ok && len(fenceUpdates) > 0 {
+		ed.updateAutoclosedMarkdownFences(fenceUpdates)
+	}
+	return ok
 }
 
 // newline breaks the line at each caret, indenting the new line as the
@@ -814,7 +838,7 @@ func (ed *editor) newline() bool {
 		edits = append(edits, Edit{Start: start, End: s.end(), Text: texts[i]})
 	}
 	sels := slices.Clone(ed.sels)
-	return ed.apply(edits, editOther, func(move func(int, bias) int) []sel {
+	ok := ed.apply(edits, editOther, func(move func(int, bias) int) []sel {
 		delta := 0
 		for i := range sels {
 			e := edits[i]
@@ -824,6 +848,10 @@ func (ed *editor) newline() bool {
 		}
 		return sels
 	})
+	if ok {
+		ed.dropAutoclosedMarkdownFences()
+	}
+	return ok
 }
 
 // indentAfter returns how many levels more than its line a line Return
