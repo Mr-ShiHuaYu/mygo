@@ -21,11 +21,22 @@ import (
 type surface struct {
 	w      *window
 	handle uintptr
+	// drawing says a frame is being drawn, whose placements (places) and
+	// present wait for its end (place) once the renderer hands frames over
+	// (hands, Handoff).
+	drawing bool
+	hands   bool
+	places  *wire.PlaceViews
+	present func()
 	// width and height are the native surface's size, as the host last
 	// told of it (SurfaceChanged).
 	width, height float64
 	// refresh is how many times a second the display refreshes.
 	refresh float64
+
+	// inWindow is the handle of the host's window, while the frames go into
+	// it among the views (DrawInWindow).
+	inWindow uintptr
 
 	pending bool // a frame asked of the host
 	gone    bool
@@ -197,7 +208,10 @@ func (s *surface) draw(paced bool, at float64) {
 		s.deferred = true
 		return
 	}
+	s.drawing = true
 	s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced, FrameTime: at})
+	s.drawing = false
+	s.place()
 	if s.text.Active {
 		s.syncText()
 	}
@@ -292,7 +306,7 @@ func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
 			break
 		}
 		a, b := &old.Nodes[i], &tree.Nodes[i]
-		layout = a.ID != b.ID || a.Bounds != b.Bounds
+		layout = a.ID != b.ID || a.Bounds != b.Bounds || a.WebView != b.WebView
 		changed = changed || layout || a.Visible != b.Visible || a.Label != b.Label || a.Value != b.Value || a.States != b.States ||
 			a.Now != b.Now || a.Min != b.Min || a.Max != b.Max || a.Actions != b.Actions || a.Description != b.Description
 	}
@@ -405,6 +419,46 @@ func (s *surface) EmbedView(view uintptr) (platform.WebView, error) {
 	return s.w.b.makeWindow(&platform.WindowOptions{}, s.w.h, s.w, nativeViewType, strconv.FormatUint(uint64(view), 10))
 }
 
+// ViewsAbove reports that the hosts show such views above the surface too.
+func (s *surface) ViewsAbove() bool { return true }
+
+// viewsInWindow tells that frames which show views are drawn inside the
+// host's window, among the views, on Android: its surface is else a window
+// of its own, which reaches the screen apart from the one the views are in.
+var viewsInWindow = runtime.GOOS == "android"
+
+// DrawInWindow has the frame about to be presented, and those after it, go
+// into the window, where they do not yet. The host gives the surface back with
+// SurfaceChanged, a while after the last view went.
+func (s *surface) DrawInWindow() {
+	if !viewsInWindow || s.handle == 0 || s.handle == s.inWindow {
+		return
+	}
+	var r wire.DrawInWindowReply
+	s.w.b.call(&wire.DrawInWindow{ID: s.w.id}, &r)
+	if r.Handle == 0 {
+		return
+	}
+	s.inWindow = uintptr(r.Handle)
+	if s.handle == s.inWindow {
+		return
+	}
+	s.handle = s.inWindow
+	s.send(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
+}
+
+// NaturalSize returns the size a native module's view takes by itself
+// (platform.SizedWebView).
+func (w *window) NaturalSize() (float64, float64) { return w.naturalW, w.naturalH }
+
+// HeightAt asks the host the height the view takes width wide
+// (platform.SizedWebView).
+func (w *window) HeightAt(width float64) float64 {
+	var r wire.MeasureViewReply
+	w.b.call(&wire.MeasureView{ID: w.id, Width: width}, &r)
+	return r.Height
+}
+
 // nativeViewType is the type of plugin view of a native module's view.
 const nativeViewType = "mygo.native"
 
@@ -425,6 +479,10 @@ func (s *surface) PlaceWebViews(views []platform.WebViewPlacement) {
 			w.Float(r.W)
 			w.Float(r.H)
 		}
+		for _, f := range []float64{p.Width, p.Height, p.Radii[0], p.Radii[1], p.Radii[2], p.Radii[3], p.Opacity} {
+			w.Float(f)
+		}
+		w.Bool(p.Above)
 		w.Int(len(p.Covers))
 		for _, r := range p.Covers {
 			w.Float(r.X)
@@ -433,7 +491,57 @@ func (s *surface) PlaceWebViews(views []platform.WebViewPlacement) {
 			w.Float(r.H)
 		}
 	}
-	s.w.b.call(&wire.PlaceViews{ID: s.w.id, Places: w.Buf}, nil)
+	s.places = &wire.PlaceViews{ID: s.w.id, Places: w.Buf}
+	// Where frames present on their own, the views move at once.
+	if !s.drawing || !s.hands {
+		s.place()
+	}
+}
+
+var _ platform.HandoffSurface = (*surface)(nil)
+
+// Handoff has frames that move views present with them, on iOS: Android's
+// frames go to a surface of their own, which no transaction of its views
+// takes in.
+func (s *surface) Handoff() func(present func()) {
+	if runtime.GOOS != "ios" && !handoffForTests {
+		return nil
+	}
+	s.hands = true
+	return s.handOff
+}
+
+// handoffForTests has Handoff return it on a desktop, for tests.
+var handoffForTests bool
+
+// handOff has present run with the placements of the frame being drawn.
+func (s *surface) handOff(present func()) {
+	s.present = present
+	if !s.drawing {
+		s.place()
+	}
+}
+
+// place sends the host the placements of the frame drawn, and presents the
+// frame with them if it was handed over: one step of the UI thread, whose
+// transaction shows both.
+func (s *surface) place() {
+	places, present := s.places, s.present
+	s.places, s.present = nil, nil
+	switch {
+	case present != nil:
+		t := s.w.b.t.Load()
+		t.run(func() {
+			if places != nil {
+				var w wire.Writer
+				places.Encode(&w)
+				t.h.call(w.Buf)
+			}
+			present()
+		}, false)
+	case places != nil:
+		s.w.b.call(places, nil)
+	}
 }
 
 // FirstFrame tells the host that there's something to show: Android holds its
@@ -713,6 +821,10 @@ func (s *surface) hardwareKey(e *wire.KeyEvent) bool {
 // already speaks for its content, only interactive controls and elements
 // with a value remain stops so a list row is not read whole and then
 // again text by text (#4578).
+//
+// A view the surface holds under it, as a web view, is a stop of its own
+// with the view's window, whatever is around it: VoiceOver goes on to the
+// view's own elements there.
 func (s *surface) accessTree() []byte {
 	if !s.accessOn {
 		s.accessOn = true
@@ -779,12 +891,16 @@ func (s *surface) accessTree() []byte {
 		if setSize == 0 && collectionSize[i] > 0 {
 			setSize = collectionSize[i]
 		}
+		view := 0
+		if v, ok := n.WebView.(*window); ok && !v.closed {
+			view = v.id
+		}
 		named := n.Label != "" || value != "" || n.Description != ""
 		control := accessControlRole(n.Role)
 		container := n.Actions&scrollActions != 0 || accessCollectionRole(n.Role) && setSize > 0
 		interactive := control || n.States&platform.AccessFocusable != 0 ||
 			n.Actions&^platform.ActionScrollIntoView != 0 || value != ""
-		if !named && !control && !container || inCovered && !interactive {
+		if view == 0 && (!named && !control && !container || inCovered && !interactive) {
 			covered[i] = inCovered
 			emitted[i] = parent
 			continue
@@ -815,6 +931,7 @@ func (s *surface) accessTree() []byte {
 		w.Int(order)
 		w.Int(posInSet)
 		w.Int(setSize)
+		w.Int(view)
 	}
 	return w.Buf
 }
@@ -907,7 +1024,7 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		if h := b.pips[uintptr(e.Player)]; h != nil {
 			h.PictureInPictureRestore()
 		}
-	case wire.EventFrame:
+	case wire.EventFrame, wire.EventFrameWithViews:
 		var e wire.FrameEvent
 		e.Decode(r)
 		if s := sf(e.ID); s != nil {
@@ -919,6 +1036,9 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		if s := sf(e.ID); s != nil {
 			old := s.handle
 			s.handle = uintptr(e.Handle)
+			if s.handle != s.inWindow {
+				s.inWindow = 0
+			}
 			if e.Refresh > 0 {
 				s.refresh = e.Refresh
 			}
@@ -935,7 +1055,7 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		var e wire.SurfaceDestroyedEvent
 		e.Decode(r)
 		if s := sf(e.ID); s != nil && s.handle != 0 {
-			s.handle = 0
+			s.handle, s.inWindow = 0, 0
 			// The content lets go of what draws into the surface at once:
 			// on Android its EGL surface, keeping the context for the next.
 			s.send(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
@@ -990,6 +1110,13 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		e.Decode(r)
 		if s := sf(e.ID); s != nil {
 			s.send(platform.SurfaceEvent{Kind: platform.WebViewPress, X: e.X, Y: e.Y})
+		}
+	case wire.EventViewResized:
+		var e wire.ViewResizedEvent
+		e.Decode(r)
+		if v := b.windows[e.ID]; v != nil && !v.closed && v.parent != nil && v.parent.s != nil {
+			v.naturalW, v.naturalH = e.Width, e.Height
+			v.parent.s.send(platform.SurfaceEvent{Kind: platform.WebViewResize, WebView: v})
 		}
 	case wire.EventTextReplace, wire.EventTextMark, wire.EventTextUnmark, wire.EventTextDelete, wire.EventTextSelect,
 		wire.EventTextCommand, wire.EventTextState, wire.EventTextRange, wire.EventTextBounds, wire.EventTextIndexAt, wire.EventTextInputEnded:

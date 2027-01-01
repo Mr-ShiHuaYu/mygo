@@ -95,3 +95,51 @@ func TestOpensSliding(t *testing.T) {
 		}
 	}
 }
+
+// Dragged past its tallest detent, a sheet gives less and less, and its top
+// never goes under the system's bar or out of the window.
+func TestSheetHeldBelowTop(t *testing.T) {
+	const bar = 59
+	for _, tc := range []struct {
+		detents []float32
+		from    float32
+	}{
+		{[]float32{0.92}, 90},
+		{[]float32{0.6, 0.92}, 350},
+		{[]float32{0.3}, 590},
+		{[]float32{1}, 20},
+	} {
+		open := ui.NewSignal(true)
+		tt, top := sheetTester(open, tc.detents)
+		tt.SetInsets(bar, 0, 34, 0)
+		advance(tt, 2*time.Second)
+		tallest := 800 * (1 - tc.detents[len(tc.detents)-1])
+		const grabber = 17 // above the content
+		tt.FingerDown(ui.Point{X: 200, Y: tc.from})
+		was, step := top(), float32(0)
+		for y := tc.from; y > -400; y -= 20 {
+			tt.FingerMove(ui.Point{X: 200, Y: y})
+			tt.Advance(16 * time.Millisecond)
+			now := top()
+			if now > was+0.01 {
+				t.Fatalf("%v: the finger goes up, the sheet from %v to %v", tc.detents, was, now)
+			}
+			// Past its detent each step is shorter than the one before.
+			if past := now < tallest+grabber-1; past && step > 0 && was-now > step+0.01 {
+				t.Errorf("%v: past its detent it goes %v after %v", tc.detents, was-now, step)
+			} else if past {
+				step = was - now
+			}
+			was = now
+		}
+		if limit := min(tallest, bar) + grabber; was < limit-0.01 {
+			t.Errorf("%v: pulled up, its content starts at %v, past %v", tc.detents, was, limit)
+		}
+		tt.FingerUp(ui.Point{X: 200, Y: -400})
+		advance(tt, 2*time.Second)
+		if y := top(); !open.Peek() || y < tallest+grabber-1 || y > tallest+grabber+1 {
+			t.Errorf("%v: let go, open %v, its content starts at %v", tc.detents, open.Peek(), y)
+		}
+		tt.Close()
+	}
+}

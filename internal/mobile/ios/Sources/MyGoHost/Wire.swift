@@ -231,10 +231,32 @@ public struct CreateWindowCall {
 public struct CreateWindowReply {
     public var error: String = ""
     public var layer: Int = 0
+    public var width: Double = 0
+    public var height: Double = 0
     public init() {}
     func encode(_ w: inout WireWriter) {
         w.string(error)
         w.int(layer)
+        w.float(width)
+        w.float(height)
+    }
+}
+
+public struct MeasureViewCall {
+    public var id: Int = 0
+    public var width: Double = 0
+    public init() {}
+    init(_ r: inout WireReader) {
+        id = r.int()
+        width = r.float()
+    }
+}
+
+public struct MeasureViewReply {
+    public var height: Double = 0
+    public init() {}
+    func encode(_ w: inout WireWriter) {
+        w.float(height)
     }
 }
 
@@ -253,6 +275,22 @@ public struct PlaceViewsCall {
     init(_ r: inout WireReader) {
         id = r.int()
         places = r.bytes()
+    }
+}
+
+public struct DrawInWindowCall {
+    public var id: Int = 0
+    public init() {}
+    init(_ r: inout WireReader) {
+        id = r.int()
+    }
+}
+
+public struct DrawInWindowReply {
+    public var handle: Int = 0
+    public init() {}
+    func encode(_ w: inout WireWriter) {
+        w.int(handle)
     }
 }
 
@@ -1574,6 +1612,22 @@ public struct ClipboardHoldsReply {
     }
 }
 
+public struct UnregisterFontCall {
+    public var family: String = ""
+    public init() {}
+    init(_ r: inout WireReader) {
+        family = r.string()
+    }
+}
+
+public struct UnregisterFontReply {
+    public var error: String = ""
+    public init() {}
+    func encode(_ w: inout WireWriter) {
+        w.string(error)
+    }
+}
+
 /// The calls Go makes of the host, on the main thread.
 public protocol HostCalls: AnyObject {
     /// the app's bundle and the system's settings, asked once at start
@@ -1590,10 +1644,14 @@ public protocol HostCalls: AnyObject {
     func log(_ c: LogCall)
     /// the screen's content: a web view, in the data store Store (NewDataStore; 0 for the default one), or a surface for native UI
     func createWindow(_ c: CreateWindowCall) -> CreateWindowReply
+    /// the height a view a surface holds takes at Width, narrower than the size it takes by itself, which CreateWindow answers and ViewResized tells (Width and Height, 0 for none)
+    func measureView(_ c: MeasureViewCall) -> MeasureViewReply
     /// the window's content presented its first frame
     func firstFrame(_ c: FirstFrameCall)
-    /// where a surface shows the windows it holds (Parent), under it, in the order painted; the others hide. Places: encoded by Go (encodePlaces)
+    /// where a surface shows the windows it holds (Parent), under it or above it, in the order painted; the others hide. Places: encoded by Go (encodePlaces)
     func placeViews(_ c: PlaceViewsCall)
+    /// the frames of a surface go into the host's window from now on, among the views it shows, as Android's do while it shows any: the ANativeWindow they go to, 0 for none
+    func drawInWindow(_ c: DrawInWindowCall) -> DrawInWindowReply
     func showWindow(_ c: ShowWindowCall)
     func hideWindow(_ c: HideWindowCall)
     func closeWindow(_ c: CloseWindowCall)
@@ -1754,6 +1812,8 @@ public protocol HostCalls: AnyObject {
     func clearSiteData(_ c: ClearSiteDataCall)
     /// what the clipboard holds, without reading it: a read has iOS ask the user, and Android tell them
     func clipboardHolds() -> ClipboardHoldsReply
+    /// removes fonts registered under Family
+    func unregisterFont(_ c: UnregisterFontCall) -> UnregisterFontReply
 }
 
 /// Runs a call on h and encodes its reply, nil for a call not waited for.
@@ -1783,304 +1843,313 @@ public func dispatchCall(_ h: HostCalls, _ buf: UnsafeRawBufferPointer) -> [UInt
         h.createWindow(CreateWindowCall(&r)).encode(&w)
         return w.buf
     case 8:
+        h.measureView(MeasureViewCall(&r)).encode(&w)
+        return w.buf
+    case 9:
         h.firstFrame(FirstFrameCall(&r))
         return nil
-    case 9:
+    case 10:
         h.placeViews(PlaceViewsCall(&r))
         return nil
-    case 10:
+    case 11:
+        h.drawInWindow(DrawInWindowCall(&r)).encode(&w)
+        return w.buf
+    case 12:
         h.showWindow(ShowWindowCall(&r))
         return nil
-    case 11:
+    case 13:
         h.hideWindow(HideWindowCall(&r))
         return nil
-    case 12:
+    case 14:
         h.closeWindow(CloseWindowCall(&r))
         return nil
-    case 13:
+    case 15:
         h.setBackground(SetBackgroundCall(&r))
         return nil
-    case 14:
+    case 16:
         h.focus(FocusCall(&r))
         return nil
-    case 15:
+    case 17:
         h.setTitle(SetTitleCall(&r))
         return nil
-    case 16:
+    case 18:
         h.createTabs(CreateTabsCall(&r))
         return nil
-    case 17:
+    case 19:
         h.addTab(AddTabCall(&r))
         return nil
-    case 18:
+    case 20:
         h.showTabs(ShowTabsCall(&r))
         return nil
-    case 19:
+    case 21:
         h.selectTab(SelectTabCall(&r))
         return nil
-    case 20:
+    case 22:
         h.setTabBadge(SetTabBadgeCall(&r))
         return nil
-    case 21:
+    case 23:
         h.closeTabs(CloseTabsCall(&r))
         return nil
-    case 22:
+    case 24:
         h.pushWindow(PushWindowCall(&r))
         return nil
-    case 23:
+    case 25:
         h.popWindow(PopWindowCall(&r))
         return nil
-    case 24:
+    case 26:
         h.setStack(SetStackCall(&r)).encode(&w)
         return w.buf
-    case 25:
+    case 27:
         h.stackShown(StackShownCall(&r))
         return nil
-    case 26:
+    case 28:
         h.loadURL(LoadURLCall(&r))
         return nil
-    case 27:
+    case 29:
         h.loadHTML(LoadHTMLCall(&r))
         return nil
-    case 28:
+    case 30:
         h.reload(ReloadCall(&r))
         return nil
-    case 29:
+    case 31:
         h.stopLoading(StopLoadingCall(&r))
         return nil
-    case 30:
+    case 32:
         h.goBack(GoBackCall(&r))
         return nil
-    case 31:
+    case 33:
         h.goForward(GoForwardCall(&r))
         return nil
-    case 32:
+    case 34:
         h.eval(EvalCall(&r))
         return nil
-    case 33:
+    case 35:
         h.callAsync(CallAsyncCall(&r))
         return nil
-    case 34:
+    case 36:
         h.setZoom(SetZoomCall(&r))
         return nil
-    case 35:
+    case 37:
         h.setUserAgent(SetUserAgentCall(&r))
         return nil
-    case 36:
+    case 38:
         h.setUserScripts(SetUserScriptsCall(&r))
         return nil
-    case 37:
+    case 39:
         h.capturePage(CapturePageCall(&r))
         return nil
-    case 38:
+    case 40:
         h.userAgent(UserAgentCall(&r)).encode(&w)
         return w.buf
-    case 39:
+    case 41:
         h.schemeRespond(SchemeRespondCall(&r))
         return nil
-    case 40:
+    case 42:
         h.schemeData(SchemeDataCall(&r))
         return nil
-    case 41:
+    case 43:
         h.schemeFinish(SchemeFinishCall(&r))
         return nil
-    case 42:
+    case 44:
         h.schemeFail(SchemeFailCall(&r))
         return nil
-    case 43:
+    case 45:
         h.messageBox(MessageBoxCall(&r))
         return nil
-    case 44:
+    case 46:
         h.openFiles(OpenFilesCall(&r))
         return nil
-    case 45:
+    case 47:
         h.shareFile(ShareFileCall(&r))
         return nil
-    case 46:
+    case 48:
         h.clipboardText().encode(&w)
         return w.buf
-    case 47:
+    case 49:
         h.setClipboardText(SetClipboardTextCall(&r))
         return nil
-    case 48:
+    case 50:
         h.openURL(OpenURLCall(&r)).encode(&w)
         return w.buf
-    case 49:
+    case 51:
         h.secretGet(SecretGetCall(&r)).encode(&w)
         return w.buf
-    case 50:
+    case 52:
         h.secretSet(SecretSetCall(&r)).encode(&w)
         return w.buf
-    case 51:
+    case 53:
         h.secretDelete(SecretDeleteCall(&r)).encode(&w)
         return w.buf
-    case 52:
+    case 54:
         h.notify(NotifyCall(&r))
         return nil
-    case 53:
+    case 55:
         h.removeNotification(RemoveNotificationCall(&r))
         return nil
-    case 54:
+    case 56:
         h.removeAllNotifications()
         return nil
-    case 55:
+    case 57:
         h.notificationActionDone(NotificationActionDoneCall(&r))
         return nil
-    case 56:
+    case 58:
         h.keepAwake(KeepAwakeCall(&r))
         return nil
-    case 57:
+    case 59:
         h.keepRunning(KeepRunningCall(&r))
         return nil
-    case 58:
+    case 60:
         h.networkStatus().encode(&w)
         return w.buf
-    case 59:
+    case 61:
         h.watchNetwork()
         return nil
-    case 60:
+    case 62:
         h.battery().encode(&w)
         return w.buf
-    case 61:
+    case 63:
         h.setSystemBars(SetSystemBarsCall(&r))
         return nil
-    case 62:
+    case 64:
         h.setOrientations(SetOrientationsCall(&r))
         return nil
-    case 63:
+    case 65:
         h.share(ShareCall(&r))
         return nil
-    case 64:
+    case 66:
         h.saveFile(SaveFileCall(&r))
         return nil
-    case 65:
+    case 67:
         h.clipboardImage().encode(&w)
         return w.buf
-    case 66:
+    case 68:
         h.setClipboardImage(SetClipboardImageCall(&r))
         return nil
-    case 67:
+    case 69:
         h.popupMenu(PopupMenuCall(&r))
         return nil
-    case 68:
+    case 70:
         h.setBarItems(SetBarItemsCall(&r))
         return nil
-    case 69:
+    case 71:
         h.pluginCall(PluginCallCall(&r))
         return nil
-    case 70:
+    case 72:
         h.audioOpen(AudioOpenCall(&r)).encode(&w)
         return w.buf
-    case 71:
+    case 73:
         h.audioWrite(AudioWriteCall(&r)).encode(&w)
         return w.buf
-    case 72:
+    case 74:
         h.audioClose().encode(&w)
         return w.buf
-    case 73:
+    case 75:
         h.haptic(HapticCall(&r))
         return nil
-    case 74:
+    case 76:
         h.requestFrame(RequestFrameCall(&r))
         return nil
-    case 75:
+    case 77:
         h.setTextInput(SetTextInputCall(&r))
         return nil
-    case 76:
+    case 78:
         h.setCursor(SetCursorCall(&r))
         return nil
-    case 77:
+    case 79:
         h.accessibilityChanged(AccessibilityChangedCall(&r))
         return nil
-    case 78:
+    case 80:
         h.announce(AnnounceCall(&r))
         return nil
-    case 79:
+    case 81:
         h.showMenu(ShowMenuCall(&r))
         return nil
-    case 80:
+    case 82:
         h.hideMenu(HideMenuCall(&r))
         return nil
-    case 81:
+    case 83:
         h.setBackAvailable(SetBackAvailableCall(&r))
         return nil
-    case 82:
+    case 84:
         h.showMagnifier(ShowMagnifierCall(&r))
         return nil
-    case 83:
+    case 85:
         h.hideMagnifier(HideMagnifierCall(&r))
         return nil
-    case 84:
+    case 86:
         h.textMetrics(TextMetricsCall(&r)).encode(&w)
         return w.buf
-    case 85:
+    case 87:
         h.measureText(MeasureTextCall(&r)).encode(&w)
         return w.buf
-    case 86:
+    case 88:
         h.textAdvances(TextAdvancesCall(&r)).encode(&w)
         return w.buf
-    case 87:
+    case 89:
         h.measureTextRun(MeasureTextRunCall(&r)).encode(&w)
         return w.buf
-    case 88:
+    case 90:
         h.drawText(DrawTextCall(&r)).encode(&w)
         return w.buf
-    case 89:
+    case 91:
         h.registerFont(RegisterFontCall(&r)).encode(&w)
         return w.buf
-    case 90:
+    case 92:
         h.setFrameRate(SetFrameRateCall(&r))
         return nil
-    case 91:
+    case 93:
         h.setTabTitle(SetTabTitleCall(&r))
         return nil
-    case 92:
+    case 94:
         h.presentSheet(PresentSheetCall(&r))
         return nil
-    case 93:
+    case 95:
         h.dismissSheet(DismissSheetCall(&r))
         return nil
-    case 94:
+    case 96:
         h.setSheetDetent(SetSheetDetentCall(&r))
         return nil
-    case 95:
+    case 97:
         h.setTitleScroll(SetTitleScrollCall(&r))
         return nil
-    case 96:
+    case 98:
         h.pictureInPicture(PictureInPictureCall(&r))
         return nil
-    case 97:
+    case 99:
         h.releasePictureInPicture(ReleasePictureInPictureCall(&r)).encode(&w)
         return w.buf
-    case 98:
+    case 100:
         h.togglePictureInPicture(TogglePictureInPictureCall(&r))
         return nil
-    case 99:
+    case 101:
         h.pictureInPictureRestored(PictureInPictureRestoredCall(&r))
         return nil
-    case 100:
+    case 102:
         h.setAppBadge(SetAppBadgeCall(&r))
         return nil
-    case 101:
+    case 103:
         h.newDataStore(NewDataStoreCall(&r)).encode(&w)
         return w.buf
-    case 102:
+    case 104:
         h.closeDataStore(CloseDataStoreCall(&r))
         return nil
-    case 103:
+    case 105:
         h.listCookies(ListCookiesCall(&r))
         return nil
-    case 104:
+    case 106:
         h.setCookie(SetCookieCall(&r))
         return nil
-    case 105:
+    case 107:
         h.deleteCookie(DeleteCookieCall(&r))
         return nil
-    case 106:
+    case 108:
         h.clearSiteData(ClearSiteDataCall(&r))
         return nil
-    case 107:
+    case 109:
         h.clipboardHolds().encode(&w)
+        return w.buf
+    case 110:
+        h.unregisterFont(UnregisterFontCall(&r)).encode(&w)
         return w.buf
     default:
         return nil
@@ -2184,9 +2253,18 @@ public enum Event {
         w.float(y)
         return w.buf
     }
-    public static func pluginResult(req: Int, result: String, error: String, code: String) -> [UInt8] {
+    /// the size a view a surface holds takes by itself changed (0 for none), or the height it takes at the width MeasureView asked
+    public static func viewResized(id: Int, width: Double, height: Double) -> [UInt8] {
         var w = WireWriter()
         w.uvarint(14)
+        w.int(id)
+        w.float(width)
+        w.float(height)
+        return w.buf
+    }
+    public static func pluginResult(req: Int, result: String, error: String, code: String) -> [UInt8] {
+        var w = WireWriter()
+        w.uvarint(15)
         w.int(req)
         w.string(result)
         w.string(error)
@@ -2196,7 +2274,7 @@ public enum Event {
     /// an event of a plugin's native code: Data is JSON
     public static func pluginEvent(plugin: String, name: String, data: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(15)
+        w.uvarint(16)
         w.string(plugin)
         w.string(name)
         w.string(data)
@@ -2204,28 +2282,28 @@ public enum Event {
     }
     public static func networkChanged(online: Bool, metered: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(16)
+        w.uvarint(17)
         w.bool(online)
         w.bool(metered)
         return w.buf
     }
     public static func shareResult(req: Int, error: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(17)
+        w.uvarint(18)
         w.int(req)
         w.string(error)
         return w.buf
     }
     public static func menuPicked(req: Int, item: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(18)
+        w.uvarint(19)
         w.int(req)
         w.int(item)
         return w.buf
     }
     public static func barItemClicked(id: Int, index: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(19)
+        w.uvarint(20)
         w.int(id)
         w.int(index)
         return w.buf
@@ -2233,7 +2311,7 @@ public enum Event {
     /// the user chose tab Index
     public static func tabSelected(id: Int, index: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(20)
+        w.uvarint(21)
         w.int(id)
         w.int(index)
         return w.buf
@@ -2241,7 +2319,7 @@ public enum Event {
     /// the user took screens off a window's stack (SetStack): Depth stay
     public static func stackPopped(id: Int, depth: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(21)
+        w.uvarint(22)
         w.int(id)
         w.int(depth)
         return w.buf
@@ -2249,28 +2327,28 @@ public enum Event {
     /// the window left its stack: the back button, a swipe, Android's back, or PopWindow
     public static func popped(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(22)
+        w.uvarint(23)
         w.int(id)
         return w.buf
     }
     /// Android's back: whether the app took it
     public static func backPressed(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(23)
+        w.uvarint(24)
         w.int(id)
         return w.buf
     }
     /// a message the page's bridge posted
     public static func message(id: Int, text: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(24)
+        w.uvarint(25)
         w.int(id)
         w.string(text)
         return w.buf
     }
     public static func willNavigate(id: Int, url: String, mainFrame: Bool, userInitiated: Bool, unasked: Bool, reload: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(25)
+        w.uvarint(26)
         w.int(id)
         w.string(url)
         w.bool(mainFrame)
@@ -2282,7 +2360,7 @@ public enum Event {
     /// window.open or a link to _blank: whether the app opened it
     public static func newWindow(id: Int, url: String, userInitiated: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(26)
+        w.uvarint(27)
         w.int(id)
         w.string(url)
         w.bool(userInitiated)
@@ -2291,7 +2369,7 @@ public enum Event {
     /// what the page is at, after any change of it
     public static func pageState(id: Int, url: String, title: String, loading: Bool, canGoBack: Bool, canGoForward: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(27)
+        w.uvarint(28)
         w.int(id)
         w.string(url)
         w.string(title)
@@ -2302,27 +2380,27 @@ public enum Event {
     }
     public static func navigationStarted(id: Int, url: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(28)
+        w.uvarint(29)
         w.int(id)
         w.string(url)
         return w.buf
     }
     public static func navigationCommitted(id: Int, url: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(29)
+        w.uvarint(30)
         w.int(id)
         w.string(url)
         return w.buf
     }
     public static func loadFinished(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(30)
+        w.uvarint(31)
         w.int(id)
         return w.buf
     }
     public static func loadFailed(id: Int, url: String, code: Int, description: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(31)
+        w.uvarint(32)
         w.int(id)
         w.string(url)
         w.int(code)
@@ -2331,27 +2409,27 @@ public enum Event {
     }
     public static func closedByPage(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(32)
+        w.uvarint(33)
         w.int(id)
         return w.buf
     }
     /// the user went to a window of its own scene, or (0) to the app's first
     public static func windowFront(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(33)
+        w.uvarint(34)
         w.int(id)
         return w.buf
     }
     public static func processGone(id: Int, reason: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(34)
+        w.uvarint(35)
         w.int(id)
         w.string(reason)
         return w.buf
     }
     public static func permissionRequested(id: Int, kinds: [String], origin: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(35)
+        w.uvarint(36)
         w.int(id)
         w.strings(kinds)
         w.string(origin)
@@ -2360,7 +2438,7 @@ public enum Event {
     /// a request of one of the app's schemes (Header: names and values in turn)
     public static func schemeRequest(id: Int, req: Int, method: String, url: String, header: [String], body: [UInt8], hasBody: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(36)
+        w.uvarint(37)
         w.int(id)
         w.int(req)
         w.string(method)
@@ -2372,13 +2450,13 @@ public enum Event {
     }
     public static func schemeCancel(req: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(37)
+        w.uvarint(38)
         w.int(req)
         return w.buf
     }
     public static func asyncResult(req: Int, result: String, error: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(38)
+        w.uvarint(39)
         w.int(req)
         w.string(result)
         w.string(error)
@@ -2386,7 +2464,7 @@ public enum Event {
     }
     public static func captured(req: Int, png: [UInt8], error: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(39)
+        w.uvarint(40)
         w.int(req)
         w.bytes(png)
         w.string(error)
@@ -2394,14 +2472,14 @@ public enum Event {
     }
     public static func messageBoxResult(req: Int, response: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(40)
+        w.uvarint(41)
         w.int(req)
         w.int(response)
         return w.buf
     }
     public static func filesResult(req: Int, paths: [String], error: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(41)
+        w.uvarint(42)
         w.int(req)
         w.strings(paths)
         w.string(error)
@@ -2409,7 +2487,7 @@ public enum Event {
     }
     public static func notifyDone(req: Int, error: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(42)
+        w.uvarint(43)
         w.int(req)
         w.string(error)
         return w.buf
@@ -2417,7 +2495,7 @@ public enum Event {
     /// the answer to a SecretGet or SecretSet that was Pending, on any thread
     public static func secretResult(req: Int, value: [UInt8], found: Bool, error: String, code: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(43)
+        w.uvarint(44)
         w.int(req)
         w.bytes(value)
         w.bool(found)
@@ -2427,14 +2505,14 @@ public enum Event {
     }
     public static func notificationClicked(notificationID: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(44)
+        w.uvarint(45)
         w.string(notificationID)
         return w.buf
     }
     /// the user tapped the action Action of a notification, which the host removed; nonzero Req asks Go to answer with NotificationActionDone once the listeners ran
     public static func notificationAction(req: Int, notificationID: String, action: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(45)
+        w.uvarint(46)
         w.int(req)
         w.string(notificationID)
         w.string(action)
@@ -2443,7 +2521,7 @@ public enum Event {
     /// the display refreshes: draw a frame if one was asked for; Time is the target presentation timestamp in seconds of the host's monotonic clock, or 0
     public static func frame(id: Int, time: Double) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(46)
+        w.uvarint(47)
         w.int(id)
         w.float(time)
         return w.buf
@@ -2451,7 +2529,7 @@ public enum Event {
     /// the native surface to draw on (a CAMetalLayer, an ANativeWindow), 0 when gone
     public static func surfaceChanged(id: Int, handle: Int, width: Double, height: Double, scale: Double, refresh: Double) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(47)
+        w.uvarint(48)
         w.int(id)
         w.int(handle)
         w.float(width)
@@ -2463,14 +2541,14 @@ public enum Event {
     /// the native surface goes: the host waits for Go to let go of it
     public static func surfaceDestroyed(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(48)
+        w.uvarint(49)
         w.int(id)
         return w.buf
     }
     /// a finger, a pen or a mouse: Phase is "down", "move", "up" or "cancel", Kind "touch", "pen" or "mouse"; Buttons has bits for the primary, the secondary and the middle one, Time is seconds of the host's monotonic clock, pen angles are degrees, and Mods is the modifier keys held
     public static func touch(id: Int, pointer: Int, phase: String, kind: String, x: Double, y: Double, pressure: Double, buttons: Int, time: Double, tiltX: Int, tiltY: Int, twist: Int, mods: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(49)
+        w.uvarint(50)
         w.int(id)
         w.int(pointer)
         w.string(phase)
@@ -2489,7 +2567,7 @@ public enum Event {
     /// a mouse's or a trackpad's scrolling, in DIPs, with the modifier keys held
     public static func scroll(id: Int, x: Double, y: Double, dx: Double, dy: Double, precise: Bool, phase: String, mods: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(50)
+        w.uvarint(51)
         w.int(id)
         w.float(x)
         w.float(y)
@@ -2503,7 +2581,7 @@ public enum Event {
     /// a hardware keyboard's key: Down, its name (as ui names keys), the text it types, and Code, its place on the keyboard: a USB HID usage on iOS, Linux's evdev code on Android, 0 for none
     public static func key(id: Int, down: Bool, key: String, text: String, mods: Int, repeated: Bool, code: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(51)
+        w.uvarint(52)
         w.int(id)
         w.bool(down)
         w.string(key)
@@ -2516,7 +2594,7 @@ public enum Event {
     /// the keyboard put Text in Start to End of the document, or with no range in place of the marked text or the selection; answers TextStateReply
     public static func textReplace(id: Int, hasRange: Bool, start: Int, end: Int, text: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(52)
+        w.uvarint(53)
         w.int(id)
         w.bool(hasRange)
         w.int(start)
@@ -2527,7 +2605,7 @@ public enum Event {
     /// the input method composes Text over Start to End, or with no range over the marked text or the selection; SelStart and SelEnd are in Text; answers TextStateReply
     public static func textMark(id: Int, hasRange: Bool, start: Int, end: Int, text: String, selStart: Int, selEnd: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(53)
+        w.uvarint(54)
         w.int(id)
         w.bool(hasRange)
         w.int(start)
@@ -2540,14 +2618,14 @@ public enum Event {
     /// the marked text stays as text; answers TextStateReply
     public static func textUnmark(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(54)
+        w.uvarint(55)
         w.int(id)
         return w.buf
     }
     /// the keyboard deleted Before units before the selection and After after it; answers TextStateReply
     public static func textDelete(id: Int, before: Int, after: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(55)
+        w.uvarint(56)
         w.int(id)
         w.int(before)
         w.int(after)
@@ -2556,7 +2634,7 @@ public enum Event {
     /// the keyboard moved the selection; answers TextStateReply
     public static func textSelect(id: Int, start: Int, end: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(56)
+        w.uvarint(57)
         w.int(id)
         w.int(start)
         w.int(end)
@@ -2565,7 +2643,7 @@ public enum Event {
     /// an editing action of the keyboard or the edit menu: "newline", "tab", "deleteBackward", "deleteForward", "cut", "copy", "paste", "selectAll", "left", …; answers TextStateReply
     public static func textCommand(id: Int, command: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(57)
+        w.uvarint(58)
         w.int(id)
         w.string(command)
         return w.buf
@@ -2573,14 +2651,14 @@ public enum Event {
     /// the text around the selection, and the selection
     public static func textState(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(58)
+        w.uvarint(59)
         w.int(id)
         return w.buf
     }
     /// a part of the document outside the text the host has
     public static func textRange(id: Int, start: Int, end: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(59)
+        w.uvarint(60)
         w.int(id)
         w.int(start)
         w.int(end)
@@ -2589,7 +2667,7 @@ public enum Event {
     /// where the range is on screen: its first line's rectangle
     public static func textBounds(id: Int, start: Int, end: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(60)
+        w.uvarint(61)
         w.int(id)
         w.int(start)
         w.int(end)
@@ -2598,7 +2676,7 @@ public enum Event {
     /// the offset nearest a point of the window
     public static func textIndexAt(id: Int, x: Double, y: Double) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(61)
+        w.uvarint(62)
         w.int(id)
         w.float(x)
         w.float(y)
@@ -2607,21 +2685,21 @@ public enum Event {
     /// the keyboard went away
     public static func textInputEnded(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(62)
+        w.uvarint(63)
         w.int(id)
         return w.buf
     }
-    /// the accessible elements, encoded as Nodes: for each, its ID, parent, role, label, value, hint, frame and actions
+    /// the accessible elements, encoded as Nodes: for each, its ID, parent, role, label, value, hint, frame and actions, and the window it holds the place of, one the surface holds (PlaceViews), or 0
     public static func accessibilityTree(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(63)
+        w.uvarint(64)
         w.int(id)
         return w.buf
     }
     /// an assistive technology's action on an element: "press", "increment", "decrement", "focus", "scrollIntoView", "scrollDown", …
     public static func accessibilityAction(id: Int, node: Int, action: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(64)
+        w.uvarint(65)
         w.int(id)
         w.int(node)
         w.string(action)
@@ -2630,14 +2708,14 @@ public enum Event {
     /// the sheet left the screen: dragged away, tapped outside, back, or DismissSheet
     public static func sheetDismissed(id: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(65)
+        w.uvarint(66)
         w.int(id)
         return w.buf
     }
     /// the user moved a sheet to Detents[Index]
     public static func sheetDetent(id: Int, index: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(66)
+        w.uvarint(67)
         w.int(id)
         w.int(index)
         return w.buf
@@ -2645,17 +2723,25 @@ public enum Event {
     /// whether the content of window ID takes a vertical finger drag at (X, Y) in direction DY (> 0 down, < 0 up)
     public static func scrollsAt(id: Int, x: Double, y: Double, dy: Double) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(67)
+        w.uvarint(68)
         w.int(id)
         w.float(x)
         w.float(y)
         w.float(dy)
         return w.buf
     }
+    /// Frame, which the host waits for, as Android's does while the surface draws in its window (DrawInWindow): the window then draws the frame for the same refresh, with the views where it put them (PlaceViews)
+    public static func frameWithViews(id: Int, time: Double) -> [UInt8] {
+        var w = WireWriter()
+        w.uvarint(69)
+        w.int(id)
+        w.float(time)
+        return w.buf
+    }
     /// Player's video went into or out of picture in picture
     public static func pictureInPictureChanged(player: Int, active: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(68)
+        w.uvarint(70)
         w.int(player)
         w.bool(active)
         return w.buf
@@ -2663,14 +2749,14 @@ public enum Event {
     /// the user asked for Player's video back from picture in picture; the host completes it on PictureInPictureRestored
     public static func pictureInPictureRestore(player: Int) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(69)
+        w.uvarint(71)
         w.int(player)
         return w.buf
     }
     /// text or a link shared with the app on Android
     public static func openShare(text: String, url: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(70)
+        w.uvarint(72)
         w.string(text)
         w.string(url)
         return w.buf
@@ -2678,7 +2764,7 @@ public enum Event {
     /// the user tapped the back button of the screen with Key and PreventPop on iOS
     public static func stackPopAttempt(id: Int, key: String) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(71)
+        w.uvarint(73)
         w.int(id)
         w.string(key)
         return w.buf
@@ -2686,7 +2772,7 @@ public enum Event {
     /// the answer to a call of a website data store: Cookies are ListCookies' lines; Unsupported tells the store cannot do what was asked
     public static func siteDataDone(req: Int, cookies: [String], error: String, unsupported: Bool) -> [UInt8] {
         var w = WireWriter()
-        w.uvarint(72)
+        w.uvarint(74)
         w.int(req)
         w.strings(cookies)
         w.string(error)
@@ -2878,5 +2964,11 @@ public struct ScrollsAtReply {
     public init() {}
     init(_ r: inout WireReader) {
         taken = r.bool()
+    }
+}
+
+public struct FrameWithViewsReply {
+    public init() {}
+    init(_ r: inout WireReader) {
     }
 }

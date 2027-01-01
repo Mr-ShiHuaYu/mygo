@@ -4,13 +4,43 @@
 // methods) and the questions of VoiceOver.
 
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import QuartzCore
+
+/// A finger dragging from a native view that the content scrolls by, as the
+/// pan of a UIScrollView does from what it holds: the view's own touches and
+/// gestures wait for it, until the finger lifts, moves another way or rests
+/// for as long as UIKit's scroll views give it (delaysContentTouches), when
+/// it is the view's.
+final class HeldPan: UIPanGestureRecognizer {
+    /// Whether a finger that rests is the view's.
+    var yields = true
+    private var rest: DispatchWorkItem?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard yields, rest == nil else { return }
+        let w = DispatchWorkItem { [weak self] in
+            if let g = self, g.state == .possible { g.state = .failed }
+        }
+        rest = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+    }
+
+    override func reset() {
+        super.reset()
+        rest?.cancel()
+        rest = nil
+    }
+}
 
 final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
     private var link: CADisplayLink?
     private var frameWanted = false
     private var idleTicks = 0
     private var sheetScroll: UIPanGestureRecognizer?
+    private var heldScroll: HeldPan?
+    private var heldFinger = 0
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var nextFinger = 1
 
@@ -89,11 +119,114 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         sp.delegate = self
         addGestureRecognizer(sp)
         sheetScroll = sp
+        // A finger dragging from a native view that does not scroll itself
+        // scrolls the content around it, as in a scroll view of UIKit: the
+        // view gets the finger only once it does not (HeldPan).
+        let hs = HeldPan(target: self, action: #selector(heldScrolled(_:)))
+        hs.maximumNumberOfTouches = 1
+        hs.delaysTouchesBegan = true
+        hs.delegate = self
+        addGestureRecognizer(hs)
+        heldScroll = hs
     }
 
     @objc private func sheetScrolled(_ g: UIPanGestureRecognizer) {}
 
+    /// The content gets the finger as one that went down where the drag
+    /// started, and scrolls, flings and bounces as for any other.
+    @objc private func heldScrolled(_ g: UIPanGestureRecognizer) {
+        let p = g.location(in: self)
+        func send(_ phase: String, _ p: CGPoint) {
+            Go.send(Event.touch(id: id, pointer: heldFinger, phase: phase, kind: "touch", x: Double(p.x), y: Double(p.y),
+                                pressure: 0, buttons: 1, time: CACurrentMediaTime(), tiltX: 0, tiltY: 0, twist: 0, mods: mods(g.modifierFlags)))
+        }
+        switch g.state {
+        case .began:
+            heldFinger = nextFinger
+            nextFinger += 1
+            let t = g.translation(in: self)
+            send("down", CGPoint(x: p.x - t.x, y: p.y - t.y))
+            send("move", p)
+        case .changed: send("move", p)
+        case .ended: send("up", p)
+        case .cancelled: send("cancel", p)
+        default: return
+        }
+        requestFrame()
+    }
+
+    /// The native view the surface holds that v is in, but for a web view,
+    /// which scrolls its page (ScrollToContainer).
+    private func heldView(_ v: UIView?) -> HostWindow? {
+        guard let v else { return nil }
+        return held.first { !($0.window is WebWindow) && v.isDescendant(of: $0.window) }?.window
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard g === heldScroll else { return true }
+        guard let top = heldView(touch.view), scrollsAt(touch.location(in: self), dy: -1) else { return false }
+        // A view that pans has its touches by its gestures, which do not wait.
+        heldScroll?.yields = inControl(touch.view, of: top) || !panned(touch)
+        return true
+    }
+
+    /// Whether v is a control, or in one, of the view top.
+    private func inControl(_ v: UIView?, of top: UIView) -> Bool {
+        var v = v
+        while let u = v, u !== top {
+            if u is UIControl { return true }
+            v = u.superview
+        }
+        return false
+    }
+
+    /// Whether a touch is one a view the surface holds pans by, as a map or
+    /// a scroll view, which passes it on all the same until it does.
+    private func panned(_ touch: UITouch) -> Bool {
+        guard let top = heldView(touch.view) else { return false }
+        var v = touch.view
+        while let u = v, u !== top {
+            if u.gestureRecognizers?.contains(where: { $0 is UIPanGestureRecognizer && $0.isEnabled }) == true { return true }
+            v = u.superview
+        }
+        return false
+    }
+
+    // A view that scrolls or pans, as a map, keeps the drags it takes: the
+    // content scrolls only by those it leaves.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        guard g === heldScroll, other is UIPanGestureRecognizer, let top = heldView(other.view) else { return false }
+        return !inControl(other.view, of: top)
+    }
+
+    // A control's own gestures, as a switch's, which takes the finger as it
+    // lands, wait for this one.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        if g === heldScroll {
+            guard let top = heldView(other.view) else { return false }
+            return inControl(other.view, of: top)
+        }
+        guard g === sheetScroll else { return false }
+        if other is UIScreenEdgePanGestureRecognizer { return false }
+        guard let ov = other.view, ov !== self, !ov.isDescendant(of: self) else { return false }
+        return Navigation.shared.sheetAtLargest(for: self) != nil
+    }
+
+    /// Whether the content scrolls by a finger at p going dy, up when < 0.
+    private func scrollsAt(_ p: CGPoint, dy: Double) -> Bool {
+        Go.answer(Event.scrollsAt(id: id, x: Double(p.x), y: Double(p.y), dy: dy)) { ScrollsAtReply(&$0).taken } ?? false
+    }
+
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === heldScroll, let pan = g as? UIPanGestureRecognizer {
+            // A view that takes no touches passes them on to this one, which
+            // has the finger already.
+            guard fingers.isEmpty else { return false }
+            let v = pan.velocity(in: self)
+            guard abs(v.y) > abs(v.x) else { return false }
+            // In a sheet, a drag the content does not scroll by moves it.
+            return Navigation.shared.sheetAtLargest(for: self) == nil || scrollsAt(pan.location(in: self), dy: Double(v.y))
+        }
         guard g === sheetScroll, let pan = g as? UIPanGestureRecognizer else {
             return super.gestureRecognizerShouldBegin(g)
         }
@@ -103,16 +236,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         // Dragging up while not at the tallest detent expands the sheet first.
         if v.y < 0 && !atLargest { return false }
         let p = pan.location(in: self)
-        return Go.answer(Event.scrollsAt(id: id, x: Double(p.x), y: Double(p.y), dy: Double(v.y))) {
-            ScrollsAtReply(&$0).taken
-        } ?? false
-    }
-
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        guard g === sheetScroll else { return false }
-        if other is UIScreenEdgePanGestureRecognizer { return false }
-        guard let ov = other.view, ov !== self, !ov.isDescendant(of: self) else { return false }
-        return Navigation.shared.sheetAtLargest(for: self) != nil
+        return scrollsAt(p, dy: Double(v.y))
     }
 
     // Scribble writes only while native UI edits text: elsewhere the pen
@@ -235,10 +359,62 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         let clip = UIView()
         var box = CGRect.zero
         var covers: [CGRect] = []
+        private var radii: [CGFloat] = [0, 0, 0, 0]
+        /// The view controllers of what the window shows, which are the
+        /// screen's (adopt).
+        var controllers: [UIViewController] = []
         init(_ w: HostWindow) { window = w }
 
+        /// Shows the window at frame, in the clip view: laid out at size, as
+        /// the content lays it out, and scaled as a picture of it where a
+        /// transform around it scales it, its corners cut to radii, from the
+        /// top-left clockwise.
+        func place(_ frame: CGRect, size: CGSize, radii: [CGFloat]) {
+            var size = size
+            // On whole pixels, as the frame is, unless it is scaled.
+            if size.width <= 0 || size.height <= 0 || abs(size.width - frame.width) < 1 && abs(size.height - frame.height) < 1 { size = frame.size }
+            let resized = window.bounds.size != size
+            if resized {
+                window.bounds.size = size
+                (window as? PluginViewWindow)?.fit()
+            }
+            window.center = CGPoint(x: frame.midX, y: frame.midY)
+            window.transform = size == frame.size ? .identity : CGAffineTransform(scaleX: frame.width / size.width, y: frame.height / size.height)
+            guard radii != self.radii || resized && window.layer.mask != nil else { return }
+            self.radii = radii
+            let layer = window.layer
+            let r = radii.max() ?? 0
+            window.clipsToBounds = r > 0
+            guard radii.allSatisfy({ $0 == 0 || $0 == r }) else {
+                layer.cornerRadius = 0
+                let m = CAShapeLayer()
+                m.path = corners(size).cgPath
+                layer.mask = m
+                return
+            }
+            layer.mask = nil
+            layer.cornerRadius = r
+            let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            layer.maskedCorners = CACornerMask(zip(each, radii).filter { $0.1 > 0 }.map { $0.0 })
+        }
+
+        /// The box of size cut to the window's corners.
+        private func corners(_ size: CGSize) -> UIBezierPath {
+            let (w, h) = (size.width, size.height)
+            let p = UIBezierPath()
+            let at = [CGPoint(x: radii[0], y: radii[0]), CGPoint(x: w - radii[1], y: radii[1]),
+                      CGPoint(x: w - radii[2], y: h - radii[2]), CGPoint(x: radii[3], y: h - radii[3])]
+            for (i, c) in at.enumerated() {
+                let a = CGFloat.pi * (1 + CGFloat(i) / 2)
+                p.addArc(withCenter: c, radius: radii[i], startAngle: a, endAngle: a + .pi / 2, clockwise: true)
+            }
+            p.close()
+            return p
+        }
+
         func takes(_ p: CGPoint) -> Bool {
-            !clip.isHidden && box.contains(p) && !covers.contains { $0.contains(p) }
+            guard !clip.isHidden && box.contains(p) && !covers.contains(where: { $0.contains(p) }) else { return false }
+            return radii.allSatisfy { $0 == 0 } || corners(window.bounds.size).contains(clip.superview!.convert(p, to: window))
         }
     }
 
@@ -252,6 +428,15 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         return v
     }()
 
+    /// What holds those above the layer (WebViewPlacement.Above).
+    private lazy var overlay: UIView = {
+        let v = UIView(frame: bounds)
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.layer.zPosition = 1
+        addSubview(v)
+        return v
+    }()
+
     func hold(_ w: HostWindow) {
         w.holder = self
         w.autoresizingMask = []
@@ -259,13 +444,73 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         h.clip.clipsToBounds = true
         h.clip.isHidden = true
         h.clip.addSubview(w)
+        adopt(h)
         underlay.addSubview(h.clip)
+        h.controllers.forEach { $0.didMove(toParent: $0.parent) }
         held.append(h)
+    }
+
+    /// The view controllers in the views of native modules the surface
+    /// holds, as SwiftUI's UIHostingController, are children of the one
+    /// showing the surface, as UIKit wants: they hear of appearing, and what
+    /// they present knows its screen.
+    private func adopt(_ h: Held) {
+        guard h.window is PluginViewWindow, let parent = controller else { return }
+        func find(_ v: UIView) {
+            if let c = v.next as? UIViewController {
+                if c.parent == nil, c !== parent {
+                    parent.addChild(c)
+                    h.controllers.append(c)
+                }
+                return
+            }
+            v.subviews.forEach(find)
+        }
+        h.window.subviews.forEach(find)
+    }
+
+    private func abandon(_ h: Held) {
+        for c in h.controllers {
+            c.willMove(toParent: nil)
+            c.removeFromParent()
+        }
+        h.controllers = []
+    }
+
+    /// The view controller whose view the surface is in.
+    private var controller: UIViewController? {
+        var r = superview?.next
+        while let u = r {
+            if let c = u as? UIViewController { return c }
+            r = u.next
+        }
+        return nil
+    }
+
+    // The surface moves from screen to screen of a stack (Navigation.move),
+    // and the view controllers in it with it.
+    override func willMove(toSuperview v: UIView?) {
+        super.willMove(toSuperview: v)
+        if v !== superview { held.forEach(abandon) }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        held.forEach(parent)
+    }
+
+    /// Adopts what h holds since, already in the surface.
+    private func parent(_ h: Held) {
+        let had = h.controllers.count
+        adopt(h)
+        h.controllers[had...].forEach { $0.didMove(toParent: $0.parent) }
     }
 
     func release(_ w: HostWindow) {
         guard let i = held.firstIndex(where: { $0.window === w }) else { return }
+        held[i].controllers.forEach { $0.willMove(toParent: nil) }
         held[i].clip.removeFromSuperview()
+        held[i].controllers.forEach { $0.removeFromParent() }
         held.remove(at: i)
     }
 
@@ -277,16 +522,26 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
                 let id = r.int()
                 let frame = CGRect(x: r.float(), y: r.float(), width: r.float(), height: r.float())
                 let clip = CGRect(x: r.float(), y: r.float(), width: r.float(), height: r.float())
+                let size = CGSize(width: r.float(), height: r.float())
+                let radii = (0..<4).map { _ in CGFloat(r.float()) }
+                let opacity = r.float()
+                let above = r.bool()
                 var covers: [CGRect] = []
                 for _ in 0..<r.int() { covers.append(CGRect(x: r.float(), y: r.float(), width: r.float(), height: r.float())) }
                 guard let h = held.first(where: { $0.window.id == id }) else { continue }
                 h.clip.frame = clip
-                h.window.frame = frame.offsetBy(dx: -clip.minX, dy: -clip.minY)
+                h.clip.alpha = opacity
+                h.place(frame.offsetBy(dx: -clip.minX, dy: -clip.minY), size: size, radii: radii)
                 h.window.reportSize()
-                h.box = clip
+                h.box = above ? clip.intersection(frame) : clip
                 h.covers = covers
-                h.clip.isHidden = false
-                underlay.bringSubviewToFront(h.clip)
+                if h.clip.isHidden {
+                    h.clip.isHidden = false
+                    parent(h)
+                    (h.window as? PluginViewWindow)?.check()
+                }
+                let holder = above ? overlay : underlay
+                if h.clip.superview !== holder { holder.addSubview(h.clip) } else { holder.bringSubviewToFront(h.clip) }
                 shown.append(h)
             }
         }
@@ -357,7 +612,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     }
 
     private func send(_ touches: Set<UITouch>, _ phase: String, with e: UIEvent?) {
-        for t in touches {
+        for t in touches where !panned(t) {
             sendOne(t, sample: t, phase, with: e)
         }
     }
@@ -379,7 +634,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         requestFrame()
     }
     override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) {
-        for touch in t {
+        for touch in t where !panned(touch) {
             if let coalesced = e?.coalescedTouches(for: touch), coalesced.count > 1 {
                 for sample in coalesced {
                     sendOne(touch, sample: sample, "move", with: e)
@@ -751,16 +1006,21 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         // Told of a new layout as a row scrolls into view under it, VoiceOver
         // leaves the row for the list around it: while its element stays it
         // is told nothing, and finds what came as it goes on.
-        if target == nil, let on = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? AccessElement,
-           elements?.contains(where: { $0 === on }) == true {
-            return
-        }
+        // So it does in a view the content shows, which stays too.
+        let on = UIAccessibility.focusedElement(using: .notificationVoiceOver)
+        if target == nil, let on = on as? AccessElement, elements?.contains(where: { $0 === on }) == true { return }
+        if target == nil, let on = on as? UIView, held.contains(where: { !$0.clip.isHidden && on.isDescendant(of: $0.window) }) { return }
         UIAccessibility.post(notification: .layoutChanged, argument: target)
     }
 
     private func readElements() {
         guard let nodes = Go.answer(Event.accessibilityTree(id: id), { AccessibilityTreeReply(&$0).nodes }) else { return }
         elements = AccessElement.decode(nodes, in: self, keeping: elements ?? [])
+    }
+
+    /// The window of a view it holds, while the content shows it.
+    private func shownView(_ id: Int) -> HostWindow? {
+        held.first { $0.window.id == id && !$0.clip.isHidden }?.window
     }
 
     override var isAccessibilityElement: Bool {
@@ -771,7 +1031,9 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     override var accessibilityElements: [Any]? {
         get {
             if elements == nil { readElements() }
-            return elements ?? []
+            // A view it holds stands where the content shows it, for
+            // VoiceOver to go through what is in it, and only while it shows.
+            return (elements ?? []).compactMap { e in e.view == 0 ? e : shownView(e.view) }
         }
         set {}
     }
@@ -921,6 +1183,9 @@ final class AccessElement: UIAccessibilityElement {
     var box = CGRect.zero
     var visible = CGRect.zero
     var order = 0
+    /// The window of a view the surface holds, whose place in the order this
+    /// is, or 0.
+    var view = 0
     weak var surface: SurfaceWindow?
 
     /// What makes VoiceOver say "text field", which UIKit's text fields have
@@ -958,6 +1223,7 @@ final class AccessElement: UIAccessibilityElement {
                 e.order = r.int()
                 _ = r.int() // posInSet
                 _ = r.int() // setSize
+                e.view = r.int()
                 e.accessibilityLabel = label
                 e.accessibilityValue = value.isEmpty ? nil : value
                 e.accessibilityHint = hint.isEmpty ? nil : hint
@@ -997,7 +1263,7 @@ final class AccessElement: UIAccessibilityElement {
                 // instead as flat stops.
                 let isContainer = role == 0 || role == 11 || role == 12 || role == 17 || role == 21 ||
                     role == 25 || role == 38 || role == 39 || role == 53 || role == 54
-                if isContainer && label.isEmpty && value.isEmpty && hint.isEmpty { continue }
+                if e.view == 0 && isContainer && label.isEmpty && value.isEmpty && hint.isEmpty { continue }
                 out.append(e)
             }
         }
@@ -1009,7 +1275,7 @@ final class AccessElement: UIAccessibilityElement {
     static func hitTest(_ elements: [AccessElement], at point: CGPoint) -> AccessElement? {
         var best: AccessElement?
         for e in elements {
-            guard e.visible.width > 0, e.visible.height > 0, e.visible.contains(point) else { continue }
+            guard e.view == 0, e.visible.width > 0, e.visible.height > 0, e.visible.contains(point) else { continue }
             if best == nil || e.order >= best!.order {
                 best = e
             }

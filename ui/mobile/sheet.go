@@ -171,6 +171,12 @@ func Sheet(open *ui.Signal[bool], o SheetOptions, content func()) {
 					}
 					return lo, hi
 				}
+				d.room = func() (float32, float32) {
+					// Its top stays below the system's bar, however far the
+					// finger goes.
+					h := panel.Bounds().H
+					return min(h, max(0, c.Size().Peek().Height-h-safe.Peek().Top)), h
+				}
 				d.release = func(pos, velocity float32) {
 					h := panel.Bounds().H
 					if h <= 0 {

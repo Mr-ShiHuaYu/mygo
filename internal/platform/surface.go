@@ -167,6 +167,30 @@ type ViewSurface interface {
 	// applies (Focus, TabInto, Close, which takes the view out of the
 	// window and lets go of it). The surface keeps view while it shows it.
 	EmbedView(view uintptr) (WebView, error)
+	// ViewsAbove reports whether the surface can show such a view above
+	// it too (WebViewPlacement.Above).
+	ViewsAbove() bool
+}
+
+// InWindowSurface is a Surface whose frames can go into the window itself,
+// among the views it shows, as Android's: as a surface of their own they
+// reach the screen apart from the views.
+type InWindowSurface interface {
+	// DrawInWindow has the frame about to be presented, and those after it,
+	// go into the window: the frame shows views. It renews the surface's
+	// native objects (SurfaceRenew) where they did not yet.
+	DrawInWindow()
+}
+
+// HandoffSurface is a Surface whose views move on another thread than the
+// content draws on, as iOS's: a frame that moves them is presented there,
+// with them.
+type HandoffSurface interface {
+	// Handoff returns what the renderer gives a frame to present to: it
+	// has present run on the views' thread once the frame being drawn
+	// placed its views (PlaceWebViews), in the same transaction. It is nil
+	// where frames and views cannot show together.
+	Handoff() func(present func())
 }
 
 // GlassSurface is a Surface that draws the system's glass under its
@@ -693,6 +717,9 @@ const (
 	// the surface has the keyboard again, and the content moves the focus
 	// on from the web view's element.
 	WebViewTabOut
+	// WebViewResize reports that the size WebView takes by itself changed
+	// (SizedWebView), or the height it takes at a width asked.
+	WebViewResize
 	// SurfaceLowMemory reports that the system is short of memory: the
 	// content lets go of what it can make again.
 	SurfaceLowMemory
@@ -837,7 +864,7 @@ type SurfaceEvent struct {
 	// TouchDown, TouchMove, TouchUp and TouchCancel.
 	ID     uint64
 	Action AccessActionKind
-	// WebView is WebViewTabOut's and WebViewKey's.
+	// WebView is WebViewTabOut's, WebViewKey's and WebViewResize's.
 	WebView WebView
 	// Canceled marks a PointerUp of a finger the system took away, as a second
 	// finger or its own gesture does: it clicks nothing and throws nothing.

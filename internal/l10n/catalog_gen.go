@@ -92,6 +92,108 @@ func (msgs Messages) ToggleChecklistItem() string {
 	return Catalog.Format(msgs.locale, "toggleChecklistItem", nil)
 }
 
+// ParagraphStyle says "{kind, select, heading {Heading level {level}} bullets {Bulleted list} numbers {Numbered list} tasks {{checked, selec…"
+// in the language the app shows.
+//
+// Announces the paragraph structure created by a rich text command or
+// Markdown shortcut.
+func ParagraphStyle(kind string, level int, checked string) string {
+	return Catalog.Say("paragraphStyle", map[string]any{"kind": kind, "level": level, "checked": checked})
+}
+
+// ParagraphStyle says "{kind, select, heading {Heading level {level}} bullets {Bulleted list} numbers {Numbered list} tasks {{checked, selec…"
+// in the language of msgs.
+//
+// Announces the paragraph structure created by a rich text command or
+// Markdown shortcut.
+func (msgs Messages) ParagraphStyle(kind string, level int, checked string) string {
+	return Catalog.Format(msgs.locale, "paragraphStyle", map[string]any{"kind": kind, "level": level, "checked": checked})
+}
+
+// InlineStyle says "{kind, select, bold {Bold} italic {Italic} code {Inline code} strikethrough {Strikethrough} other {Formatted text}}"
+// in the language the app shows.
+//
+// Announces the inline format created by a Markdown shortcut.
+func InlineStyle(kind string) string {
+	return Catalog.Say("inlineStyle", map[string]any{"kind": kind})
+}
+
+// InlineStyle says "{kind, select, bold {Bold} italic {Italic} code {Inline code} strikethrough {Strikethrough} other {Formatted text}}"
+// in the language of msgs.
+//
+// Announces the inline format created by a Markdown shortcut.
+func (msgs Messages) InlineStyle(kind string) string {
+	return Catalog.Format(msgs.locale, "inlineStyle", map[string]any{"kind": kind})
+}
+
+// FormatState says "{format, select, bold {Bold} italic {Italic} underline {Underline} strikethrough {Strikethrough} code {Inline code} o…"
+// in the language the app shows.
+//
+// Announces the resulting state of an explicit inline formatting command.
+func FormatState(format string, state string) string {
+	return Catalog.Say("formatState", map[string]any{"format": format, "state": state})
+}
+
+// FormatState says "{format, select, bold {Bold} italic {Italic} underline {Underline} strikethrough {Strikethrough} code {Inline code} o…"
+// in the language of msgs.
+//
+// Announces the resulting state of an explicit inline formatting command.
+func (msgs Messages) FormatState(format string, state string) string {
+	return Catalog.Format(msgs.locale, "formatState", map[string]any{"format": format, "state": state})
+}
+
+// ParagraphAlign says "{alignment, select, left {Align left} center {Align center} right {Align right} other {Align start}}"
+// in the language the app shows.
+//
+// Announces the resulting alignment of an explicit paragraph formatting
+// command.
+func ParagraphAlign(alignment string) string {
+	return Catalog.Say("paragraphAlign", map[string]any{"alignment": alignment})
+}
+
+// ParagraphAlign says "{alignment, select, left {Align left} center {Align center} right {Align right} other {Align start}}"
+// in the language of msgs.
+//
+// Announces the resulting alignment of an explicit paragraph formatting
+// command.
+func (msgs Messages) ParagraphAlign(alignment string) string {
+	return Catalog.Format(msgs.locale, "paragraphAlign", map[string]any{"alignment": alignment})
+}
+
+// ListIndent says "{change, select, cannotindent {Cannot indent} cannotoutdent {Cannot outdent} indent {{n, plural, one {Indented to lev…"
+// in the language the app shows.
+//
+// Announces the result of an indent or outdent command.
+func ListIndent(change string, n int, level int) string {
+	return Catalog.Say("listIndent", map[string]any{"change": change, "n": n, "level": level})
+}
+
+// ListIndent says "{change, select, cannotindent {Cannot indent} cannotoutdent {Cannot outdent} indent {{n, plural, one {Indented to lev…"
+// in the language of msgs.
+//
+// Announces the result of an indent or outdent command.
+func (msgs Messages) ListIndent(change string, n int, level int) string {
+	return Catalog.Format(msgs.locale, "listIndent", map[string]any{"change": change, "n": n, "level": level})
+}
+
+// MixedListIndent says "{action, select, indent {Cannot indent} other {Cannot outdent}} a selection that mixes list items and other paragraphs"
+// in the language the app shows.
+//
+// Announced when Tab indentation is requested for a selection containing
+// list and non-list paragraphs.
+func MixedListIndent(action string) string {
+	return Catalog.Say("mixedListIndent", map[string]any{"action": action})
+}
+
+// MixedListIndent says "{action, select, indent {Cannot indent} other {Cannot outdent}} a selection that mixes list items and other paragraphs"
+// in the language of msgs.
+//
+// Announced when Tab indentation is requested for a selection containing
+// list and non-list paragraphs.
+func (msgs Messages) MixedListIndent(action string) string {
+	return Catalog.Format(msgs.locale, "mixedListIndent", map[string]any{"action": action})
+}
+
 // HistoryUnavailable says "{direction, select, undo {Nothing to undo} other {Nothing to redo}}"
 // in the language the app shows.
 //

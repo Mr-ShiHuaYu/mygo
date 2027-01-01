@@ -252,7 +252,10 @@ Go's own way, by embedding:
 **Threads.** A comment `//mygo:mainthread` before an interface runs all its
 methods on the main thread; before a method, that method. In Swift they are
 `@MainActor`; Rust and Zig are called on the main thread. Views run on the
-main thread without it.
+main thread without it. On phones, where Go has a thread of its own, such a
+method that returns nothing, not even an error, and takes no context or
+object is not waited for: Go goes on, and the main thread runs it in its turn,
+before the ones called after it.
 
 The Go doc comments of the interfaces, their methods and their types become
 the documentation comments of the generated code, so every implementation
@@ -869,15 +872,157 @@ func (a *app) view() {
 a.timeSub = a.player.OnTime(func(t time.Duration) { a.now.Set(t) })
 ```
 
-A native view is a box of native UI like a web view: it has no size of its
-own, takes its size from layout, and is cut to the element's `Radius`.
+A native view is a box of native UI like a web view, cut to the element's
+`Radius`. Where the style gives it no size, it takes [its own](#the-size-of-a-view).
 What the view paints after it shows over it, so captions, controls,
 popovers and dialogs draw on top of the video. MyGo places the `NSView`
 under the frame of native UI, sizes and clips it: don't move, resize or
 remove it yourself. It receives the mouse, and the keyboard when it has
 the focus, as the first responder, and joins the window's accessibility
-tree, as any `NSView`. A view whose element is not in the window hides and
+tree, as any `NSView`, inside its element. What it leaves goes to the
+native UI around it: a scroll over a view that doesn't scroll itself, as a
+button, scrolls the container it is in, and a key it doesn't handle
+reaches the `OnKey` handlers around it and the window's shortcuts. A press
+on it focuses its element and closes the popovers and menus open, as a
+press elsewhere does. A view whose element is not in the window hides and
 keeps its state.
+
+On iOS a finger dragging up or down from a native view scrolls the
+container it is in, as in a `UIScrollView`: a switch or a button gets the
+finger when it taps, drags sideways or rests for a moment first. A view
+that pans itself, such as a map or a scroll view, keeps its drags.
+
+#### SwiftUI
+
+A view made of SwiftUI extends `NativeHostingView`, which MyGo generates into
+a module whose Swift names it, on macOS and iOS. Keep what Go sets in a
+model that the SwiftUI observes:
+
+```swift
+import SwiftUI
+
+@MainActor func makeCard() -> any Card { CardView() }
+
+final class CardModel: ObservableObject {
+    @Published var title = ""
+}
+
+struct CardBody: View {
+    @ObservedObject var model: CardModel
+    var body: some View { Label(model.title, systemImage: "star").padding() }
+}
+
+final class CardView: NativeHostingView<CardBody>, Card {
+    let model = CardModel()
+    init() { super.init(CardBody(model: model)) }
+    func setTitle(title: String) { model.title = title }
+    func close() throws {}
+}
+```
+
+Its background is clear: shown with [`ui.NativeViewAbove`](#views-above-the-windows-drawing),
+what the window draws shows behind the SwiftUI, and with `ui.NativeView` the
+window's background does. It has [the size](#the-size-of-a-view) the SwiftUI
+takes: a label its own, and as high as it wraps where it is narrower. Along
+an axis the SwiftUI fills, as with `.frame(maxWidth: .infinity)` or a
+`Spacer`, it stretches across its parent. A sheet it presents comes up over
+the window's screen. Setting `content` shows another view of the same type.
+
+The class is there once MyGo generated it: after you name it the first time,
+run `mygo generate`, or `mygo dev`, for Xcode to know it. On macOS 12 and iOS
+15 and older, text that wraps keeps the height of one line.
+
+Any other view made of a view controller goes in a `UIView` that keeps the
+controller and holds its view, added before the constructor returns. MyGo makes
+it a child of the screen's view controller, so what it presents comes up over
+that screen. It looks for controllers as it takes the view in and as the
+view comes back on screen.
+
+#### Views above the window's drawing
+
+`ui.NativeView` shows a view through the frame, cut to its box, so that the
+window can draw over it. Some controls are more than their box: a button of
+the system's glass shows what is behind it, a raised one casts a shadow, and
+AppKit draws the focus ring around a field. `ui.NativeViewAbove` puts the view
+above what the window draws instead:
+
+```go
+// A glass button floating over the list the window draws.
+ui.NativeViewAbove(a.compose).Style(s.Position(s.Absolute), s.Bottom(24), s.Right(24))
+```
+
+The glass refracts the list, and the shadow shows whole, cut only by what the
+element is in, as a scroll view, and to the element's corners only if it has
+a `Radius`. In exchange, nothing the window paints in the same layer shows over
+it, its children neither. Popovers, menus and dialogs do show over it, with the
+view as it is under them.
+
+`Disabled` on a native view's element, or on one it is in, dims the view and
+takes the pointer from it, above the drawing or not.
+
+[The controls plugin](plugins/controls.md) has the system's common controls,
+made this way.
+
+Use `NativeView` for what the window draws on, as a video under its controls,
+and `NativeViewAbove` for controls. On macOS and iOS a menu over such a view
+takes the window a second layer for as long as it is open. Where a dialog is
+open over the view and holds another view above, the view shows as
+`NativeView` shows it.
+
+On Android a view that a menu or a dialog is over shows as `NativeView` shows
+it meanwhile: what it draws out of its box is cut, and the window's background
+is behind it.
+
+#### The size of a view
+
+A control needs no size from the app: where the style gives it none, the
+element takes the one the view takes by itself, as `UIStackView` and
+`NSStackView` do, and follows it as the view changes, such as a button
+given a longer title:
+
+```go
+ui.Row(func() {
+	ui.Text("Notifications")
+	ui.NativeView(a.toggle) // as large as a UISwitch is
+}).Style(s.Align(s.Center), s.Gap(12))
+
+ui.NativeView(a.save) // a button, across the column as any element in it
+ui.NativeView(a.more).Style(s.AlignSelf(s.Start)) // one as wide as its title
+ui.NativeView(a.slider) // as high as a slider is
+ui.NativeView(a.chart).Style(s.Height(240)) // a view with no size of its own
+```
+
+The view's own size is its `intrinsicContentSize`, along each axis it has
+one, or else what the constraints inside it come to; on Android, what it
+measures with no bounds. A view whose text
+wraps, as a `UILabel` whose `numberOfLines` is 0 or a `TextView`, is as high
+as its lines at the width it gets; in a row short of room it keeps its width unless
+`s.MinWidth(0)` lets it shrink. Along an axis without one, the view
+stretches across its parent, and along the parent it needs a size, or
+`s.Grow(1)`. Sizes the style gives win.
+
+MyGo lays out a view that has a size of its own with Auto Layout, in a view
+of its own: don't constrain it to others. For MyGo to hear of a change, the
+view says so as it does to Auto Layout: a custom view that answers
+`intrinsicContentSize` calls `invalidateIntrinsicContentSize()`, and one
+made of others holds them with constraints, to its four edges.
+`NativeHostingView` does it for SwiftUI.
+
+On Android a view that calls `requestLayout()` is measured again, as the
+system's do when their content changes. `onMeasure` is asked with
+`UNSPECIFIED` for the view's own size. In its `layoutParams`, a width or a
+height in pixels is the view's own along that axis, and `MATCH_PARENT` says it
+has none there.
+
+#### Views in what scrolls
+
+On a phone, a finger that goes down on a native view and drags up or down
+scrolls what the view is in, as in the system's own lists, and the view gets a
+canceled touch. A tap, a drag sideways and a finger that rests first are the
+view's. A view that scrolls itself, such as a map, keeps its drags: a
+`UIScrollView` or one with a pan gesture on iOS, and on Android one that
+answers true to `canScrollVertically`, or calls `requestDisallowInterceptTouchEvent`
+on its parent as the finger goes down.
 
 A view runs on the main thread, as AppKit wants, with no
 `//mygo:mainthread`. Make it once the app runs, in `App.WhenReady` or

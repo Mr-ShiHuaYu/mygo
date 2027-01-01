@@ -68,18 +68,47 @@ object Navigation {
         var barAtRoot = ""
     }
 
-    /** A bar of tabs, a stack in each. */
-    class Tabs(context: Context, val id: Long) : LinearLayout(context) {
+    /**
+     * A bar of tabs, a stack in each. The bar overlays the bottom of
+     * full-height content rather than shrinking it in a LinearLayout, so
+     * hiding or showing the bar never resizes the active SurfaceView or
+     * recreates its EGL surface (which flashed black on HideTabs transitions).
+     */
+    class Tabs(context: Context, val id: Long) : FrameLayout(context) {
         val content = FrameLayout(context)
         val stacks = ArrayList<Stack>()
-        val bar = BottomNavigationView(material(context))
+        val bar: BottomNavigationView = object : BottomNavigationView(material(context)) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                super.onTouchEvent(event)
+                return true
+            }
+        }
+        private val barStart = bar.paddingStart
+        private val barTop = bar.paddingTop
+        private val barEnd = bar.paddingEnd
+        private val barBottom = bar.paddingBottom
         var selected = 0
 
         init {
-            orientation = VERTICAL
-            addView(content, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             bar.labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
+            // Material's BottomNavigationView pads itself with the deprecated
+            // systemWindowInset* in its constructor, which includes the IME
+            // under edge-to-edge adjustResize and lifts the tab bar above the
+            // soft keyboard. Apply only system bars and display cutouts so the
+            // bar stays at the bottom behind the keyboard while HostWindow
+            // reports the IME overlap to Go.
+            ViewCompat.setOnApplyWindowInsetsListener(bar) { _, insets ->
+                insetBar(insets.getInsets(TAB_BAR_INSET_TYPES))
+                insets
+            }
+            bar.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) {
+                    for (s in stacks) for (p in s.pages) p.window.reportSize()
+                    bar.post { for (s in stacks) for (p in s.pages) p.window.insetsChanged() }
+                }
+            }
             bar.setOnItemSelectedListener { item ->
                 val i = item.itemId
                 if (i != selected) {
@@ -90,14 +119,25 @@ object Navigation {
             }
         }
 
+        fun insetBar(b: Insets) {
+            val p = tabBarPadding(
+                barStart, barTop, barEnd, barBottom,
+                b.left, b.right, b.bottom,
+                rtl = bar.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+            )
+            if (bar.paddingStart != p[0] || bar.paddingTop != p[1] || bar.paddingEnd != p[2] || bar.paddingBottom != p[3]) {
+                bar.setPaddingRelative(p[0], p[1], p[2], p[3])
+            }
+        }
+
         fun select(i: Int) {
             if (i !in stacks.indices) return
             selected = i
             stacks[i].pages.lastOrNull()?.window?.let { tint(it) }
             for ((k, s) in stacks.withIndex()) s.visibility = if (k == i) View.VISIBLE else View.GONE
             if (bar.selectedItemId != i) bar.selectedItemId = i
-            for (p in stacks[i].pages) p.window.reportSize()
             updateTabsVisibility(this)
+            for (p in stacks[i].pages) p.window.insetsChanged()
             HostImpl.updateBack() // the stack in front changed
         }
     }
@@ -114,15 +154,30 @@ object Navigation {
      * when pushed: as UIKit's hidesBottomBarWhenPushed, until that window
      * goes off the stack, whatever is pushed over it. A page of a router
      * asks for it too: the bar hides while any page of the router's stack
-     * in front asked for it.
+     * in front asked for it. Uses INVISIBLE rather than GONE so toggling it
+     * inside the FrameLayout never triggers a relayout and keeps bar.height
+     * up to date across configuration changes.
      */
     private fun updateTabsVisibility(t: Tabs) {
         val hide = t.stacks.getOrNull(t.selected)?.pages?.any { hidesTabs(it) } == true
-        val visibility = if (hide) View.GONE else View.VISIBLE
+        val visibility = if (hide) View.INVISIBLE else View.VISIBLE
         if (t.bar.visibility != visibility) {
             t.bar.visibility = visibility
             insetsChanged()
         }
+    }
+
+    /**
+     * How many pixels of w's bottom are covered by its Tabs' overlaid
+     * BottomNavigationView, or 0 when w is not in Tabs or hides the bar.
+     */
+    fun tabBarBottom(w: HostWindow): Int {
+        val s = stacks[w.id] ?: return 0
+        val t = s.tabs ?: return 0
+        val idx = s.pages.indexOfFirst { it.window === w }
+        if (idx < 0) return 0
+        val pageHides = BooleanArray(s.pages.size) { hidesTabs(s.pages[it]) }
+        return tabBarOverlap(t.bar.height, pageHides, idx)
     }
 
     /**
@@ -355,6 +410,7 @@ object Navigation {
             if (r == null) return
             routed.remove(w.id)
             s.tabs?.let { updateTabsVisibility(it) }
+            w.insetsChanged()
             val t = p.toolbar ?: return
             if (r.added) {
                 p.view.removeView(t)
@@ -381,6 +437,7 @@ object Navigation {
         t!!.title = titles.last()
         arrow(t, w, i)
         s.tabs?.let { updateTabsVisibility(it) }
+        w.insetsChanged()
     }
 
     /**
@@ -550,9 +607,10 @@ object Navigation {
     }
 
     /**
-     * The toolbars at the top of the screen take the status bar's room, and
-     * the room of what covers the screen's sides: the navigation bar of three
-     * buttons in landscape, a cutout.
+     * The toolbars at the top of the screen take the status bar's room, the
+     * tab bars at the bottom take the navigation bar's room (never the soft
+     * keyboard's), and both clear what covers the screen's sides: the
+     * navigation bar of three buttons in landscape, a cutout.
      */
     fun insetsChanged() {
         val b = HostImpl.bars
@@ -560,6 +618,7 @@ object Navigation {
             val inset = if (s in sheetByStack) Insets.NONE else b
             for (p in s.pages) p.toolbar?.inset(inset)
         }
+        for (t in tabs.values) t.insetBar(b)
         for (w in HostImpl.windows.values) w.insetsChanged()
     }
 
@@ -928,4 +987,45 @@ object Navigation {
             if (!s.dismissed && s.dialog == null) openSheetDialog(s, a)
         }
     }
+}
+
+/**
+ * Window inset types that [Navigation.Tabs.bar] pads itself for: system bars
+ * and display cutouts, excluding the soft keyboard (IME) so the bar stays
+ * pinned at the bottom behind the keyboard.
+ */
+internal val TAB_BAR_INSET_TYPES: Int =
+    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+
+/**
+ * Computes relative padding (start, top, end, bottom) for [Navigation.Tabs.bar]
+ * from its initial padding and the system-bar/cutout insets.
+ */
+internal fun tabBarPadding(
+    baseStart: Int,
+    baseTop: Int,
+    baseEnd: Int,
+    baseBottom: Int,
+    insetLeft: Int,
+    insetRight: Int,
+    insetBottom: Int,
+    rtl: Boolean,
+): IntArray {
+    val start = baseStart + if (rtl) insetRight else insetLeft
+    val end = baseEnd + if (rtl) insetLeft else insetRight
+    return intArrayOf(start, baseTop, end, baseBottom + insetBottom)
+}
+
+/**
+ * Computes how many pixels of a page's bottom are covered by its Tabs'
+ * overlaid BottomNavigationView: 0 if the bar has not been measured yet,
+ * pageIndex is out of range, or the page (or any page below it in its stack)
+ * hides the bar.
+ */
+internal fun tabBarOverlap(barHeight: Int, pageHidesTabs: BooleanArray, pageIndex: Int): Int {
+    if (barHeight <= 0 || pageIndex !in pageHidesTabs.indices) return 0
+    for (i in 0..pageIndex) {
+        if (pageHidesTabs[i]) return 0
+    }
+    return barHeight
 }

@@ -308,6 +308,7 @@ const (
 	wmEnterMenuLoop     = 0x0211
 	wmExitMenuLoop      = 0x0212
 	wmSizing            = 0x0214
+	wmMoving            = 0x0216
 	wmLButtonUp         = 0x0202
 	wmRButtonUp         = 0x0205
 	wmContextMenu       = 0x007B
@@ -402,6 +403,7 @@ const (
 	htBottomRight = 17
 	htClose       = 20
 
+	scMove     = 0xF010
 	scMinimize = 0xF020
 	scMaximize = 0xF030
 	scClose    = 0xF060
@@ -431,6 +433,7 @@ const (
 	tpmVertical     = 0x0040
 	tpmReturnCmd    = 0x0100
 	tpmLayoutRTL    = 0x8000
+	tpmWorkArea     = 0x10000
 	mncClose        = 1
 
 	monitorDefaultToNull    = 0

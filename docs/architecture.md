@@ -1075,8 +1075,12 @@ is packaged on Debian 12+, Ubuntu 24.04+, and Ubuntu 22.04 via
   painted in it, for that one outline to be the menu's only border. Tray
   menus open on Windows 11 as the system's do, centered on the icon 12
   DIPs from the taskbar (`ABM_GETTASKBARPOS`, aligned by
-  `TrackPopupMenuEx` and kept off the taskbar by its `rcExclude`), and at
-  the pointer on Windows 10 or for an icon not on the taskbar.
+  `TrackPopupMenuEx` and kept off the taskbar by its `rcExclude`); for an
+  icon in the overflow drawer or on Windows 10 they open away from the
+  taskbar within the work area (`TPM_BOTTOMALIGN`/`TPM_WORKAREA`), anchored
+  to the icon (or the pointer when `Shell_NotifyIconGetRect` reports none),
+  and keep the same placement when reopened from a menu item's `Click`
+  handler.
   The bar grows from `WM_UAHMEASUREMENUITEM` and its items get inset
   backplates with rounded corners. A contrast theme keeps the system's
   colors: the bar is Windows' again, the popup items take the system's.
@@ -1518,16 +1522,64 @@ exclude `ios` and `android`, which their constraints otherwise include.
 - **Views in native UI.** A web view or a plugin's view is a window whose
   `Parent` is the surface's, under it in the host, in a view that clips it
   (`PlaceViews`), showing through the frames' holes (`scene.OpHole`) as on
-  desktops. iOS gives the holder a `-1` z position, under the renderer's layer;
-  Android's `SurfaceView` goes over the window (`setZOrderOnTop`, made again the
-  first time, off the call that asked: the surface going waits for Go, which
-  waits for the call). Android pauses a web view the content doesn't show
+  desktops. On iOS frames draw on Go's thread and views move on the UI
+  thread, so a frame whose holes moved is handed to that thread
+  (`platform.HandoffSurface`, `internal/gpu/metal/handoff.go`): once the GPU
+  has it scheduled, one step of the UI thread places the views, presents the
+  drawable with the transaction and commits it, so that both show in the same
+  refresh. Presented by Go's thread, the holes were a frame ahead of the views
+  while scrolling. The next frame waits for the step, which keeps them in
+  order, and which runs too while the UI thread waits for Go. Android's frames
+  go to a `SurfaceView` of their own, which reaches the screen apart from the
+  window: nothing in its public API ties the two in every frame. So a frame that
+  shows a view goes into the window instead, among the views. Before it is
+  presented, `platform.InWindowSurface` has the host (`DrawInWindow`) give the
+  ANativeWindow of a `TextureView` (`SurfaceWindow.Picture`), which stands over
+  the views under the content and under those above it; `SurfaceRenew` attaches
+  the renderer there in the middle of the frame, and its first frame shows the
+  picture and the views together, over the `SurfaceView`'s last. From then on
+  the UI thread waits for Go's frame (`FrameWithViews`), which moves the views,
+  and has the texture take it (`latch`) for the draw that follows, so one draw
+  of the window shows both; the GPU waits for the frame to be drawn, not the
+  thread. A picture resized, or back with its window, holds the window's draw
+  until Go's frame. A second after the last view went the `SurfaceView` comes
+  back, and the picture goes once Go's first frame shows there. A window without
+  views stays on the `SurfaceView`, which costs the GPU one copy less and shows
+  a frame about a refresh sooner. Handing the `SurfaceView`'s frames to the
+  window's transaction (`applyTransactionOnDraw`) puts each in step too, but
+  over or under the whole window, not among its views. A finger dragging from a
+  native view scrolls the content around it, as in a `UIScrollView`: the
+  surface's pan (`HeldPan`) has the gestures and touches of the view's
+  controls wait until the drag goes vertical, which scrolls (Go gets a finger
+  that went down where the drag started), or the finger lifts, goes sideways
+  or rests for 150 ms, which leaves it to the view. It takes only a finger over
+  content that scrolls (`ScrollsAt`), and waits itself for a view that pans,
+  such as a map. On Android the view's pane intercepts the drag
+  (`ScrollDrag`), the view getting `ACTION_CANCEL`, unless the finger rested for
+  the long press's time; a view that pans is one that answers
+  `canScrollVertically` or disallows the intercept. Web views scroll their pages (`ScrollToContainer`). Both hosts
+  lay a view out at its element's size and scale it where a transform around
+  the element does (`WebViewPlacement.Width`, `Height`), cut it to its `Radii`
+  and fade it by its `Opacity`, as desktops do; Android before 11 cuts only
+  corners that are the same. On iOS the view controllers found in a native
+  module's view (a responder next to one of its views, without a parent) are
+  children of the one showing the surface, and follow it as it moves to
+  another screen of a stack (`adopt`). iOS gives the holder a `-1` z position, under the renderer's layer;
+  Android's box draws its children in an order of its own
+  (`getChildDrawingOrder`), so a view goes under the picture or above it without
+  moving in the box, which would end what a finger does on it. Android pauses a
+  web view the content doesn't show
   (`WebView.onPause`) and resumes it when it shows again: under a clip that is
   gone its own visibility stays visible, the only one Chromium reads, so its
   page would stay visible and go on drawing frames, on the renderer thread an
   app's web views share. A paused page's scripts still run, with a hidden
   page's timers, and its sound plays on. A page with `ThrottlingOff` isn't
-  paused. The hosts route fingers by the placements' boxes themselves,
+  paused. The access tree sent to the hosts keeps the node of each view
+  (`AccessNode.WebView`) with its window's id: iOS's surface puts the
+  window there among its `accessibilityElements` while it shows, so that
+  VoiceOver goes through what is in it in order; Android skips it, as
+  TalkBack finds the views beside the surface itself.
+  The hosts route fingers by the placements' boxes themselves,
   without asking Go.
 - **The background.** `Background` is waited for: on iOS the GPU is off limits
   once `sceneDidEnterBackground` returns, and iOS ends what uses it. `frame`
@@ -5792,8 +5844,13 @@ closed window is retained.
     once a renderer made can make one, as a window drawing in software
     tries from time to time. It draws
     into a flip-model swap
-    chain on the surface's window, or, over a material, one for
-    DirectComposition shown on it, with WARP when no hardware device
+    chain for DirectComposition with premultiplied alpha shown on the
+    surface's window (`d3d11.NewComposed` over a material or embedded web
+    views, `d3d11.NewOpaqueComposed` for opaque windows so DWM composes
+    them instead of promoting them to independent flip and triggering game
+    overlays such as NVIDIA's, falling back to an HWND swap chain if
+    DirectComposition is unavailable or when `MYGO_UNCAPPED=1` requests
+    tearing), with WARP when no hardware device
     works. At most one frame waits ahead of the screen, not DXGI's three,
     and `Present` does not block for
     it: the swap chain's frame latency object (`latency.go`) tells room
@@ -6488,6 +6545,71 @@ make it work, and phones a fourth:
   (`pruneViews`). Closing one also takes the `NSView` out of its
   superview, and a view another window took is put back as its window
   places it. Objects of the main thread close and release there.
+  *Sizes.* A `platformView` with a size of its own
+  (`platform.SizedWebView`) makes its element's widget a `sizedView`
+  (`ui/nativesize.go`), a `contentMeasurer`; without one the element
+  stretches, as a web view. AppKit and UIKit tell nobody when a view's own
+  size changes, but Auto Layout, so the view's pane (`MyGoNativePane`,
+  `internal/darwin/native_size.go`) or window (`PluginViewWindow` on iOS)
+  lays it out with constraints: held at a corner, free along an axis it
+  shows at its own size, at most its box where it is cut, and exactly where
+  it is stretched. A change of its size then lays the pane out (`layout`,
+  `layoutSubviews`), which measures again, on the next turn of the loop, and
+  sends `WebViewResize` when the size differs. On iOS measuring starts from no
+  width, as SwiftUI answers with the size it takes at the width it has.
+  A phone's host sends the sizes with the reply that makes the view and
+  with `ViewResized`, so layout asks it (`MeasureView`), waiting for the UI
+  thread, only the height at a width less than the view's, once for each.
+  Android's (`PluginView.kt`) measures a native module's view with no bounds,
+  and again on the next turn of the loop after it asked for layout
+  (`Pane.requestLayout`); a view within a pixel of its own size is laid out at
+  it, since sizes cross as float DIPs and the frame is rounded, and text would
+  wrap for want of the pixel.
+  *SwiftUI.* `NativeHostingView` (`internal/nativegen/hosting.go`) is generated
+  only into modules whose Swift names it, which every build looks for: in every
+  module with a view, it would load SwiftUI in apps that show none. It answers
+  `intrinsicContentSize` itself, from what SwiftUI takes of a huge space: an
+  axis it fills has none. SwiftUI's own constraints give text one line's height
+  on macOS, so the height at the width it has is a constraint of the view's,
+  set each time SwiftUI lays its view out, as it does when its content changes.
+  *Above.* `ui.NativeViewAbove` has the view placed above the surface
+  (`WebViewPlacement.Above`, where `ViewSurface.ViewsAbove` allows it): no
+  hole, its clip what the element is in rather than its box. `noteAbove` puts
+  their boxes in `scene.Scene.Above`, so that a frame moving one presents in
+  the transaction that moves it, as for holes. What the window paints over one,
+  as a menu, is known only once the frame is painted: `settleAbove` then looks
+  for operations after the view's layer that draw in its box
+  (`scene.Scene.DrawsIn`). Where the renderer can (`metal.Renderer.CanSplit`),
+  it sets `Scene.Split`, the first operation that draws over the views: all
+  that is over the topmost layer of the window holding one. The renderer draws
+  the operations from there on into a second `CAMetalLayer` over the views
+  (`internal/gpu/metal/upper.go`), in the same command buffer, and presents both
+  drawables in one step; the backdrops of its effects are what it drew so far
+  over the first drawable. The layer hides with the first frame that has nothing
+  for it, and goes as the window idles. Otherwise, and for the views of the
+  layers under that topmost one, the view goes back under the surface and
+  shows through a hole while something covers it (`webElem.through`), and the
+  frame paints again at once. An app links the second layer only with a native
+  view: `CanSplit`, which makes it, is reached from `settleAbove` alone.
+  On Android the picture of the window's frames is a view among the others, so
+  each view is above it or under it by itself: one that is covered goes back
+  under with the frame that covers it, in the same draw.
+  *Disabled.* A view in a disabled element gets its whole clip as its
+  placement's `Covers`, where the pointer is the window's on every platform,
+  and fades by the element's opacity; the view itself isn't told.
+  On macOS what `MyGoWebView` overrides for a page has no counterpart on a
+  view of any class, so the hosting does it around the view, and never
+  puts one in `byWebView`, whose views are WebKit's. A scroll or a key the
+  view does not take comes up the responder chain to its pane
+  (`MyGoClipView`), which gives it to the surface; an `NSScrollView` or a
+  `WKWebView` takes its scrolls, and a pane holding a web view passes one
+  on up as before. One monitor of the app's events
+  (`watchForeignPresses`), made with the first such view, sends
+  `WebViewPress` for a press AppKit is about to give the view, by hit
+  testing the window, and leaves the press to it: the view may run a loop
+  of its own until the button is up. The pane's `accessibilityParent` is
+  the element showing the view, which the view and its cells find as their
+  first superview that is an element, so that nothing is set on the view.
 - **Modules that use modules.** `nativegen` loads the native modules a
   module imports (`go list -find`), qualifies their types with their Swift
   modules, and makes generated declarations `public`. Generated packages
@@ -6551,7 +6673,11 @@ make it work, and phones a fourth:
   any Go thread, attached to the JVM. Kotlin answers asynchronous calls,
   streams and calls into Go through `Native.send`, the one callback, and
   `//mygo:mainthread` calls run on the UI thread through the transport
-  (`nativehost.OnUI`), as views do.
+  (`nativehost.OnUI`), as views do. Each waits for the UI thread, so those with
+  nothing to wait for (no result, error or context, and no argument to keep
+  alive) are sent instead (`Object.Send`, `nativehost.SendUI`), in order with
+  the rest: a control told its label, value and handler waits only to be made
+  and measured. iOS's run so too.
 
 ## CLI (`cmd/mygo`)
 

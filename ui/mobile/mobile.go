@@ -84,7 +84,10 @@ type drag struct {
 	dragging *ui.Signal[bool]
 	// bounds returns how far it goes each way from where it rests, past
 	// which it follows less and less far.
-	bounds  func() (lo, hi float32)
+	bounds func() (lo, hi float32)
+	// room, where there is one, returns the most it goes past each of them,
+	// as ui.Rubberband holds it; band holds it otherwise.
+	room    func() (before, after float32)
 	release func(pos, velocity float32)
 	start   float32
 	lo, hi  float32
@@ -159,7 +162,16 @@ func (d *drag) pointer(ev ui.PointerEvent) {
 		if abs(v-d.from) > 8 {
 			d.moved = true
 		}
-		d.at.Set(band(v-d.start, d.lo, d.hi))
+		to := v - d.start
+		if d.room == nil {
+			d.at.Set(band(to, d.lo, d.hi))
+			return
+		}
+		before, after := d.room()
+		if to > d.hi {
+			before = after
+		}
+		d.at.Set(ui.Rubberband(to, d.lo, d.hi, before))
 	case ui.PointerRelease, ui.PointerCancel:
 		if !d.dragging.Peek() {
 			return

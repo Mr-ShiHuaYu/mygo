@@ -36,10 +36,23 @@ func View(view func()) *Content { return &Content{view: view, software: !gpuAvai
 
 // RegisterFont adds a TrueType or OpenType font, or collection, that text
 // can use as s.Font family. An empty family keeps the font's own name.
-// Text reads data in place for as long as the app runs: don't change it
-// afterwards.
+// Text reads data in place while the font is registered: don't modify it
+// until UnregisterFont removes the family.
 func RegisterFont(data []byte, family string) error {
 	return text.RegisterAppFont(data, family)
+}
+
+// UnregisterFont removes the fonts RegisterFont added under family (matched
+// without regard to case), releasing their references and invalidating
+// cached layouts so subsequent text falls back to another font. Removing a
+// family that is not registered is a no-op and returns nil. It is safe from
+// any goroutine.
+func UnregisterFont(family string) error {
+	if err := text.UnregisterAppFont(family); err != nil {
+		return err
+	}
+	notifyFontUnregistered()
+	return nil
 }
 
 // A FontFamily is a font family text can use, as FontFamilies lists it.
@@ -776,6 +789,12 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 		}
 		h.gpu = nil
 		h.gpuTried, h.retryAt = false, time.Time{}
+		if ev.Kind == platform.SurfaceRenew && e.inFrame {
+			// The frame being painted, about to be presented, goes to the
+			// new objects, whole.
+			h.renewed = true
+			return false
+		}
 		e.markAll(dirtyPaint)
 		if ev.Kind == platform.SurfaceLowMemory {
 			// What the next frame paints again, as all of it repaints: the
@@ -1251,6 +1270,11 @@ func (h *windowHost) makeGPU() {
 	h.gpu, h.gpuSince = r, time.Now()
 	h.wide = false // the renderer draws sRGB until told otherwise
 	h.tellOccluded()
+	if p, ok := r.(interface{ SetHandoff(func(func())) }); ok {
+		if hs, ok := h.conn.Surface.(platform.HandoffSurface); ok {
+			p.SetHandoff(hs.Handoff())
+		}
+	}
 	if p, ok := r.(interface{ SetPost(func(func())) }); ok && h.conn.Post != nil {
 		p.SetPost(h.conn.Post)
 	}

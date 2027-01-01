@@ -712,6 +712,65 @@ func TestResizeRenewsSurface(t *testing.T) {
 	}
 }
 
+// On Android a frame that shows views has the host take the frames into its
+// window, once, and the content goes on in what it gives for them; until the
+// host gives the surface back. On iOS views and frames share the window.
+func TestFramesWithViewsGoInWindow(t *testing.T) {
+	for _, android := range []bool{true, false} {
+		was := viewsInWindow
+		viewsInWindow = android
+		b, h := startBackend(t)
+		w, wh := surfaceWindow(t, b, h)
+		var asked atomic.Int32
+		h.answer = func(op uint64, r *wire.Reader) []byte {
+			if op != wire.CallDrawInWindow {
+				return nil
+			}
+			asked.Add(1)
+			var wr wire.Writer
+			wr.Int(9)
+			return wr.Buf
+		}
+		draw := func() (handle uintptr) {
+			onMain(b, func() {
+				w.s.DrawInWindow()
+				handle = w.s.handle
+			})
+			return handle
+		}
+		changed := func(handle int) {
+			h.onUI(func() {
+				deliver(encodeEvent(func(wr *wire.Writer) {
+					wr.Uvarint(wire.EventSurfaceChanged)
+					wr.Int(w.id)
+					wr.Int(handle)
+					for _, v := range []float64{400, 800, 2, 60} {
+						wr.Float(v)
+					}
+				}), true)
+			})
+			settle(h)
+		}
+		changed(7)
+		before := wh.kinds(platform.SurfaceRenew)
+		first, second := draw(), draw()
+		n, renewed := asked.Load(), wh.kinds(platform.SurfaceRenew)-before
+		if android && (first != 9 || second != 9 || n != 1 || renewed != 1) {
+			t.Errorf("drawn into %d, then %d, asked %d times, renewed %d times; want 9, 9, once, once", first, second, n, renewed)
+		}
+		if !android && (first != 7 || n != 0 || renewed != 0) {
+			t.Errorf("iOS: drawn into %d, asked %d times", first, n)
+		}
+		if android {
+			changed(7)
+			if got := draw(); got != 9 || asked.Load() != 2 {
+				t.Errorf("the surface back, then a view: drawn into %d, asked %d times", got, asked.Load())
+			}
+		}
+		viewsInWindow = was
+	}
+}
+
 // A change of light or dark that came while the app was in the background
 // with no window to hear it, as the app's own choice in a process Android
 // started without one (an always-on VPN), is told as the app comes back.
@@ -1055,6 +1114,30 @@ func TestPenIsAPen(t *testing.T) {
 			e.TiltX != w.tiltX || e.TiltY != w.tiltY || e.Twist != w.twist {
 			t.Errorf("event %d: %+v, want kind %v pointer %v pressure %v known %v time %v tilt %v/%v twist %v", i, e,
 				w.kind, w.pointer, w.pressure, w.pressureKnown, w.time, w.tiltX, w.tiltY, w.twist)
+		}
+	}
+}
+
+// A refresh of a surface showing views is answered once its frame drew.
+func TestFrameWithViews(t *testing.T) {
+	b, h := startBackend(t)
+	w, wh := surfaceWindow(t, b, h)
+	h.onUI(func() {
+		deliver(encodeEvent(func(wr *wire.Writer) {
+			wr.Uvarint(wire.EventFrameWithViews)
+			wr.Int(w.id)
+			wr.Float(10)
+		}), true)
+		if n := wh.kinds(platform.SurfaceFrame); n != 1 {
+			t.Errorf("%d frames drawn by the answer, want 1", n)
+		}
+	})
+	settle(h)
+	wh.mu.Lock()
+	defer wh.mu.Unlock()
+	for _, e := range wh.events {
+		if e.Kind == platform.SurfaceFrame && (!e.Paced || e.FrameTime != 10) {
+			t.Errorf("the frame is %+v, want it paced, at 10", e)
 		}
 	}
 }

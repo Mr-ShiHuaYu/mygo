@@ -186,6 +186,8 @@ type window struct {
 	// foreign is set for a view of a native module that the surface shows
 	// as it shows a web view (EmbedView): web is that view, not WebKit's.
 	foreign bool
+	size    nativeSize // of a foreign one, by itself
+	above   bool       // the surface shows it above it (WebViewPlacement.Above)
 	clip    id
 	pane    id
 	mask    id
@@ -196,8 +198,8 @@ type window struct {
 	// pointerIn tells that the page of a web view has the pointer, where
 	// nothing the content painted covers it.
 	pointerIn bool
-	// accessParent is the element of the content showing a web view,
-	// which assistive technology finds its page in.
+	// accessParent is the element of the content showing a web view or a
+	// view of a native module, which assistive technology finds it in.
 	accessParent id
 	// sharePicker is the share sheet Share showed last (share.go).
 	sharePicker id

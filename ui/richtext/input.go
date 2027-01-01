@@ -471,10 +471,13 @@ func (ed *editor) key(k ui.KeyEvent) bool {
 		}
 		return false
 	}
-	if ed.opts.OnKey != nil && ed.opts.OnKey(k.Key, k.Mods) {
-		return true
-	}
 	ed.sync()
+	if ed.opts.OnKey != nil && ed.compose == "" {
+		if ed.opts.OnKey(k.Key, k.Mods) {
+			return true
+		}
+		ed.sync()
+	}
 	took := ed.keyDown(k.Key, k.Mods)
 	ed.sync()
 	return took
@@ -482,7 +485,7 @@ func (ed *editor) key(k ui.KeyEvent) bool {
 
 func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 	if cmd, ok := shortcut(key, mods); ok {
-		return ed.run(cmd)
+		return ed.Command(cmd, true)
 	}
 	mac := platform.MacKeys
 	shift := mods&ui.Shift != 0
@@ -514,7 +517,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 	word := (!mac && m == ui.Ctrl) || (mac && m == ui.Alt)
 	if key == ui.KeyV && shift && (m == ui.Cmd || m == ui.Cmd|ui.Alt) {
 		// Paste and Match Style: ⇧⌥⌘V, and ⇧⌘V as Notes has it.
-		return ed.editCommand("pasteAndMatchStyle")
+		return ed.Command("pasteAndMatchStyle", true)
 	}
 	a, z := ed.selection()
 	n := ed.text.Len()
@@ -625,29 +628,31 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		}
 		return true
 	case ui.KeyA:
+		if mods == ui.Cmd {
+			return ed.Command("selectAll", true)
+		}
+	case ui.KeyC:
+		if mods == ui.Cmd {
+			return ed.Command("copy", true)
+		}
+	case ui.KeyX:
+		if mods == ui.Cmd {
+			return ed.Command("cut", true)
+		}
+	case ui.KeyV:
+		if mods == ui.Cmd {
+			return ed.Command("paste", true)
+		}
+	case ui.KeyZ:
 		if m == ui.Cmd {
-			return ed.editCommand("selectAll")
-		}
-	case ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ, ui.KeyY:
-		if m != ui.Cmd {
-			break
-		}
-		switch key {
-		case ui.KeyC:
-			return ed.editCommand("copy")
-		case ui.KeyX:
-			return ed.editCommand("cut")
-		case ui.KeyV:
-			return ed.editCommand("paste")
-		case ui.KeyZ:
 			if shift {
-				return ed.editCommand("redo")
+				return ed.Command("redo", true)
 			}
-			return ed.editCommand("undo")
-		case ui.KeyY:
-			if !mac {
-				return ed.editCommand("redo")
-			}
+			return ed.Command("undo", true)
+		}
+	case ui.KeyY:
+		if !mac && mods == ui.Cmd {
+			return ed.Command("redo", true)
 		}
 	}
 	if ed.opts.ReadOnly {
@@ -707,23 +712,74 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		ed.enter()
 		return true
 	case ui.KeyTab:
-		switch {
-		case m != 0:
+		if m != 0 {
 			return false
+		}
+		var tabIndents, checkedTabIndents bool
+		wantsTabIndent := func() bool {
+			if !checkedTabIndents {
+				checkedTabIndents = true
+				tabIndents = ed.opts.TabIndents != nil && ed.opts.TabIndents()
+			}
+			return tabIndents
+		}
+		switch {
+		case ed.mixedTabIndentSelection() && wantsTabIndent():
+			action := "indent"
+			if shift {
+				action = "outdent"
+			}
+			ed.c.Announce(l10n.In(ed.c.Locale()).MixedListIndent(action))
+			return true
 		case st.Row != NoRow:
 			return ed.tableTab(shift)
 		case st.List != NoList:
 			if shift {
-				return ed.run("outdent")
+				return ed.Command("outdent", true)
 			}
-			return ed.run("indent")
+			return ed.Command("indent", true)
 		case st.CodeBlock && !shift:
 			ed.insert("\t")
 			return true
+		case wantsTabIndent() && ed.canTabIndent():
+			if shift {
+				return ed.run("outdent")
+			}
+			return ed.run("indent")
 		}
 		return false
 	}
 	return false
+}
+
+func (ed *editor) canTabIndent() bool {
+	a, z := ed.selection()
+	first, last := ed.text.paragraphSpan(a, z)
+	all := true
+	seqEach(ed.text.seq(), first, func(i int, p *richPara) bool {
+		st := p.style
+		all = st.List == NoList && st.Row == NoRow && !st.CodeBlock && blockAttachment(p) == nil
+		return all && i < last
+	})
+	return all
+}
+
+func (ed *editor) mixedTabIndentSelection() bool {
+	a, z := ed.selection()
+	if a == z {
+		return false
+	}
+	first, last := ed.text.paragraphSpan(a, z)
+	lists, other := false, false
+	seqEach(ed.text.seq(), first, func(i int, p *richPara) bool {
+		if p.style.List == NoList {
+			other = true
+		} else {
+			lists = true
+		}
+		return i < last
+	})
+	return lists && other
 }
 
 // focusBlock gives the focus to the element of the block the caret is
@@ -886,12 +942,12 @@ func (ed *editor) menu(m *ui.Menu) {
 	ed.sync()
 	a, z := ed.selection()
 	ro := ed.opts.ReadOnly
-	m.Item(l10n.Cut()).Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.editCommand("cut") })
-	m.Item(l10n.Copy()).Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.editCommand("copy") })
-	m.Item(l10n.Paste()).Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.editCommand("paste") })
+	m.Item(l10n.Cut()).Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.Command("cut", true) })
+	m.Item(l10n.Copy()).Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.Command("copy", true) })
+	m.Item(l10n.Paste()).Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.Command("paste", true) })
 	m.Separator()
 	m.Item(l10n.In(ed.c.Locale()).ToggleChecklistItem()).Shortcut(ui.Cmd|ui.Shift, ui.KeySpace).
 		Disabled(ro || ed.text.ParagraphStyleAt(ed.caret).List != Tasks).
-		OnClick(func() { ed.run("toggleTaskChecked") })
-	m.Item(l10n.SelectAll()).Shortcut(ui.Cmd, ui.KeyA).OnClick(func() { ed.editCommand("selectAll") })
+		OnClick(func() { ed.Command("toggleTaskChecked", true) })
+	m.Item(l10n.SelectAll()).Shortcut(ui.Cmd, ui.KeyA).OnClick(func() { ed.Command("selectAll", true) })
 }

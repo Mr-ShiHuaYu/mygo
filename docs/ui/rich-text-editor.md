@@ -146,6 +146,11 @@ omits those for custom framing.
 - `Font` (family), `FontSize` (DIPs), and `LineHeight` (ems);
 - `ReadOnly` (selectable, copyable, clickable links) and `NoMarkdown`
   (disables Markdown typing shortcuts);
+- `TabIndents func() bool` — reports whether Tab and Shift+Tab indent and
+  outdent body paragraphs, headings and quotations through the editor's
+  normal command path at that moment; nil or false keeps the default, and
+  list items, tables, code blocks, and interactive block elements keep their
+  existing behavior;
 - `OnChange func()` — runs after each edit made by the user in the editor;
 - `OnLink func(url string)` — handles link clicks instead of opening `http`,
   `https`, and `mailto` URLs in the system browser;
@@ -161,7 +166,7 @@ omits those for custom framing.
   (such as `"paste"`, `"copy"`, `"bold"`); returning true consumes the command;
 - `OnKey func(key ui.Key, mods ui.Modifiers) bool` — intercepts keys before
   the editor handles them (such as arrow/Enter/Escape keys for a completion
-  popup);
+  popup); skipped while an input method is composing;
 - `HideMarker func(style richtext.ParagraphStyle) bool` — leaves list markers
   unpainted while keeping their space and click targets;
 - `Spans func(p int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span`
@@ -218,7 +223,7 @@ whole paragraph.
 | Link | ⌘K | Ctrl+K |
 | Numbered, bulleted, task list | ⇧⌘7, ⇧⌘8, ⇧⌘L | Ctrl+Shift+7, 8, L |
 | Toggle the task at the caret | ⇧⌘Space | Ctrl+Shift+Space |
-| Indent, outdent | ⌘], ⌘[ (Tab / ⇧Tab in a list) | Ctrl+], Ctrl+[ |
+| Indent, outdent | ⌘], ⌘[ (Tab / ⇧Tab in a list, or in an ordinary paragraph when `TabIndents` reports true) | Ctrl+], Ctrl+[ |
 | Align start, center, end | ⌘{, ⌘\|, ⌘} | Ctrl+L, Ctrl+E, Ctrl+R |
 | Heading 1–6, body | ⌥⌘1–⌥⌘6, ⌥⌘0 | Ctrl+Alt+1–6, Ctrl+Alt+0 |
 | Previous, next paragraph | ⌥↑, ⌥↓ | Ctrl+↑, Ctrl+↓ |
@@ -228,6 +233,13 @@ Markdown shortcuts format as you type unless `NoMarkdown` is set: `# ` to
 `###### `, `- `, `* `, `+ `, `1. `, `[ ] `, `[x] `, `> `, ```` ``` ````+Enter,
 and inline `**bold**`, `*italic*`, `_italic_`, `` `code` ``, and
 `~~strikethrough~~`.
+
+`ParagraphStyle.Indent` of a body paragraph, heading or quotation is transient
+when exported as Markdown. Top-level indentation is not written, because
+leading indentation is Markdown code-block syntax, and quote depth is
+represented independently by the `>` prefix. The indentation round-trips only
+when the paragraph is under a list item. Apps that need standalone paragraph
+indentation after reopening a Markdown file must keep that metadata separately.
 
 The [Format menu roles](../menus.md#roles) (`RoleFormatMenu`, `RoleBold`, …)
 route automatically to the focused rich text editor.
@@ -390,9 +402,12 @@ read as they move through the text. Task items expose their checked state
 as checkbox children. On Windows, their text ranges are available through
 UI Automation and their Toggle action changes the document. The caret
 command also toggles a task without moving the caret and requests an
-announcement of the new state. The editor's undo and redo commands
-announce short changed text or the number of characters for long changes,
-and use the step's name when the change is too complex to describe reliably.
-With no step available, they announce that there is nothing to undo or redo.
-A block's element is inside the editor. Screen-reader behavior depends on
-the client and should be verified with the intended screen reader.
+announcement of the new state. Markdown shortcuts announce the paragraph
+or inline format they create. Explicit inline Format commands announce their
+resulting on/off state, while paragraph Format commands, indent, and outdent
+announce their result. The editor's undo and redo commands announce short
+changed text or the number of characters for long changes, and use the
+step's name when the change is too complex to describe reliably. With no
+step available, they announce that there is nothing to undo or redo. A
+block's element is inside the editor. Screen-reader behavior depends on the
+client and should be verified with the intended screen reader.
