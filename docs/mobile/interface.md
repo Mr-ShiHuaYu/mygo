@@ -132,7 +132,8 @@ Native UI takes fingers as the systems' own toolkits do:
 - A finger that moves locks to the way it went, and to the innermost container
   that scrolls that way: a row of photos in a list down the screen takes what
   goes across, and leaves what goes down to the list. It flings the content on
-  as it lifts, and stops a fling as it lands, tapping nothing.
+  as it lifts, and stops a fling as it lands on what flings, tapping nothing.
+  Beside it, as on a button over the list, it taps, and the list goes on.
 - Past the content's ends, the content follows less and less far and springs
   back, a long way on iOS and less on Android. A scroll indicator shows as the
   content moves.

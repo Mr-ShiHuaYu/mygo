@@ -425,11 +425,14 @@ func (ed *editor) listNumber(t Text, p int) int {
 	if p > 0 {
 		seqEachBack(s, p-1, func(q int, rp *richPara) bool {
 			qs := rp.style
-			if qs.List == NoList || qs.Indent < st.Indent {
+			if qs.List == NoList || qs.Indent < st.Indent || qs.quoteDepth() < st.quoteDepth() {
 				return false
 			}
 			if qs.Indent > st.Indent {
 				return true
+			}
+			if qs.quoteDepth() != st.quoteDepth() {
+				return false // a list of its own
 			}
 			if qs.List == Numbers {
 				n = ed.listNumber(t, q) + 1

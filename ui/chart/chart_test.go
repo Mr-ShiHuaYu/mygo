@@ -288,7 +288,12 @@ func TestTimeTicksClockChanges(t *testing.T) {
 		{"America/New_York", "2026-11-01T00:00", "2026-11-01T04:00", 5, "Nov 01:00 01:00 02:00 03:00 04:00"},
 		{"Europe/Helsinki", "2026-03-29T04:00", "2026-03-29T16:00", 4, "06:00 09:00 12:00 15:00"},           // 3:00 is skipped
 		{"Australia/Lord_Howe", "2026-10-04T00:00", "2026-10-04T05:00", 5, "Oct 4 01:00 03:00 04:00 05:00"}, // 2:00 to 2:30 is
-		{"America/Santiago", "2026-09-03T12:00", "2026-09-08T12:00", 5, "Sep 4 Sep 5 01:00 Sep 7 Sep 8"},    // Sep 6 begins at 1:00
+		{"America/Santiago", "2026-09-03T12:00", "2026-09-08T12:00", 5, "Sep 4 Sep 5 Sep 6 Sep 7 Sep 8"},    // Sep 6 begins at 1:00
+		{"America/Santiago", "2026-09-05T22:00", "2026-09-06T04:00", 6, "22:00 23:00 Sep 6 02:00 03:00 04:00"},
+		{"Africa/Cairo", "2026-04-22T12:00", "2026-04-25T12:00", 3, "Apr 23 Apr 24 Apr 25"},
+		{"Asia/Beirut", "2026-03-20T00:00", "2026-04-10T00:00", 3, "Mar 22 Mar 29 Apr 5"},
+		{"Asia/Amman", "2022-02-24T12:00", "2022-02-26T12:00", 2, "Feb 25 Feb 26"},
+		{"America/Asuncion", "2017-09-30T12:00", "2017-10-02T12:00", 2, "Oct Oct 2"}, // the month begins at 1:00
 		{"America/Santiago", "2026-09-05T12:00", "2026-09-06T12:00", 8, "12:00 15:00 18:00 21:00 03:00 06:00 09:00 12:00"},
 		{"Pacific/Apia", "2011-12-28T12:00", "2012-01-02T12:00", 5, "Dec 29 Dec 31 2012 Jan 2"}, // no Dec 30
 	} {
@@ -319,6 +324,47 @@ func TestTimeTicksClockChanges(t *testing.T) {
 		}
 		if got := strings.Join(labels, " "); got != tc.want {
 			t.Errorf("%s from %s to %s: %s, want %s", tc.zone, tc.from, tc.to, got, tc.want)
+		}
+	}
+}
+
+// When clocks go back, an hour shows twice: the round times of a span in
+// either of them stay in that hour, a step or less from the span, and not
+// an hour from it.
+func TestTimeRepeatedHour(t *testing.T) {
+	for _, tc := range []struct {
+		zone string
+		back string // the change, in UTC
+		hour time.Duration
+	}{
+		{"America/New_York", "2026-11-01T06:00:00Z", time.Hour},
+		{"Europe/Berlin", "2026-10-25T01:00:00Z", time.Hour},
+		{"Australia/Lord_Howe", "2026-04-04T15:00:00Z", 30 * time.Minute},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Skip(err) // a system without zones
+		}
+		back, err := time.Parse(time.RFC3339, tc.back)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hour := range []time.Time{back.Add(-tc.hour), back} {
+			from := hour.Add(3*time.Minute + 7*time.Second + 30*time.Millisecond).In(loc)
+			for _, span := range []struct{ d, step time.Duration }{
+				{900 * time.Millisecond, 200 * time.Millisecond},
+				{40 * time.Second, 5 * time.Second},
+				{20 * time.Minute, 5 * time.Minute},
+			} {
+				to := from.Add(span.d)
+				nice := NewTime(from, to).Nice(5)
+				if lo, hi := from.Sub(nice.From), nice.To.Sub(to); lo < 0 || lo >= span.step || hi < 0 || hi >= span.step {
+					t.Errorf("%s: %v to %v is niced to %v to %v", tc.zone, from, to, nice.From, nice.To)
+				}
+				if n := len(NewTime(from, to).Ticks(5)); n < 3 {
+					t.Errorf("%s: %v to %v has %d ticks", tc.zone, from, to, n)
+				}
+			}
 		}
 	}
 }

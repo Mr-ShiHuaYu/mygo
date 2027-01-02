@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	cfPalette          = 9
 	tymedStream        = 4
 	tymedGDI           = 16
 	cbmInit            = 4
@@ -119,22 +120,22 @@ func initDataSource() {
 			if d.fileData != nil && f.Format == d.contents.Format {
 				return d.fileData(f, (*stgMedium)(native(medium)))
 			}
+			if m, ok := d.extra[f.Format]; ok {
+				if !extraFormatMatches(f, m) {
+					return dvFormatEtc
+				}
+				dup, ok := duplicateExtraMedium(f.Format, m)
+				if !ok {
+					return eFail
+				}
+				*(*stgMedium)(native(medium)) = dup
+				return sOK
+			}
 			if f.Format == cfBitmap && d.providers[cfBitmap] != nil {
 				return d.renderBitmap(f, (*stgMedium)(native(medium)))
 			}
 			if !validDataFormat(f) {
 				return dvFormatEtc
-			}
-			if m, ok := d.extra[f.Format]; ok {
-				if f.Tymed&tymedHGlobal == 0 {
-					return dvFormatEtc
-				}
-				h, _, _ := procOleDuplicateData.Call(m.Handle, uintptr(f.Format), 0)
-				if h == 0 {
-					return eFail
-				}
-				*(*stgMedium)(native(medium)) = stgMedium{Tymed: tymedHGlobal, Handle: h}
-				return sOK
 			}
 			provider := d.providers[f.Format]
 			if provider == nil {
@@ -174,13 +175,19 @@ func initDataSource() {
 			if d.fileData != nil && f.Format == d.contents.Format {
 				return d.fileData(f, nil)
 			}
+			if m, ok := d.extra[f.Format]; ok {
+				if extraFormatMatches(f, m) {
+					return sOK
+				}
+				return dvFormatEtc
+			}
 			if f.Format == cfBitmap && d.providers[cfBitmap] != nil {
 				if bitmapFormat(f) {
 					return sOK
 				}
 				return dvFormatEtc
 			}
-			if validDataFormat(f) && (d.providers[f.Format] != nil || (f.Tymed&tymedHGlobal != 0 && d.extra[f.Format].Handle != 0)) {
+			if validDataFormat(f) && d.providers[f.Format] != nil {
 				return sOK
 			}
 			return dvFormatEtc
@@ -193,15 +200,15 @@ func initDataSource() {
 		syscall.NewCallback(func(this, format, medium, owned uintptr) uintptr {
 			d := dragObjects[this]
 			f, m := *(*formatEtc)(native(format)), *(*stgMedium)(native(medium))
-			if !validDataFormat(f) || m.Tymed != tymedHGlobal {
+			if !extraFormatMatches(f, m) {
 				return dvFormatEtc
 			}
 			if owned == 0 {
-				h, _, _ := procOleDuplicateData.Call(m.Handle, uintptr(f.Format), 0)
-				if h == 0 {
+				dup, ok := duplicateExtraMedium(f.Format, m)
+				if !ok {
 					return eFail
 				}
-				m = stgMedium{Tymed: tymedHGlobal, Handle: h}
+				m = dup
 			}
 			if old, ok := d.extra[f.Format]; ok {
 				procReleaseStgMedium.Call(uintptr(unsafe.Pointer(&old)))
@@ -221,7 +228,9 @@ func initDataSource() {
 			var formats []formatEtc
 			for _, f := range d.formats {
 				format := nativeFormat(f)
-				if provider := d.providers[f]; provider != nil && f == cfBitmap {
+				if m, ok := d.extra[f]; ok && m.Tymed != 0 {
+					format.Tymed = m.Tymed
+				} else if provider := d.providers[f]; provider != nil && f == cfBitmap {
 					format.Tymed = tymedGDI
 				} else if provider != nil && !d.clipboard {
 					// Clipboard formats advertise HGLOBAL alone so OLE records
@@ -318,6 +327,50 @@ func nativeFormat(f uint16) formatEtc {
 }
 func validDataFormat(f formatEtc) bool {
 	return f.Aspect == dvaspectContent && f.Index == -1 && f.Tymed&(tymedHGlobal|tymedStream) != 0
+}
+
+func validExtraMedium(tymed uint32) bool {
+	return tymed == tymedHGlobal || tymed == tymedStream || tymed == tymedGDI
+}
+
+func extraFormatMatches(f formatEtc, m stgMedium) bool {
+	return f.Aspect == dvaspectContent && f.Index == -1 && validExtraMedium(m.Tymed) && f.Tymed&m.Tymed != 0 && m.Handle != 0
+}
+
+func duplicateExtraMedium(format uint16, m stgMedium) (stgMedium, bool) {
+	if m.Handle == 0 {
+		return stgMedium{}, false
+	}
+	switch m.Tymed {
+	case tymedHGlobal:
+		// Pass 0 so OleDuplicateData always duplicates HGLOBAL byte-wise,
+		// never misinterpreting CF_BITMAP/CF_PALETTE/CF_METAFILEPICT.
+		h, _, _ := procOleDuplicateData.Call(m.Handle, 0, 0)
+		if h == 0 {
+			return stgMedium{}, false
+		}
+		return stgMedium{Tymed: tymedHGlobal, Handle: h}, true
+	case tymedGDI:
+		cf := uintptr(cfBitmap)
+		if format == cfPalette {
+			cf = cfPalette
+		}
+		h, _, _ := procOleDuplicateData.Call(m.Handle, cf, 0)
+		if h == 0 {
+			return stgMedium{}, false
+		}
+		return stgMedium{Tymed: tymedGDI, Handle: h}, true
+	case tymedStream:
+		var cloned uintptr
+		if !failed(comCall(m.Handle, 13, uintptr(unsafe.Pointer(&cloned)))) && cloned != 0 { // IStream::Clone
+			streamSeek(cloned, 0, streamSeekSet, nil) // IStream::Seek(0, STREAM_SEEK_SET)
+			return stgMedium{Tymed: tymedStream, Handle: cloned}, true
+		}
+		addRef(m.Handle)
+		return stgMedium{Tymed: tymedStream, Handle: m.Handle}, true
+	default:
+		return stgMedium{}, false
+	}
 }
 
 // bitmapFormat reports whether f asks for CF_BITMAP the one way it comes:
@@ -523,35 +576,71 @@ func dragHelper(iid *GUID) uintptr {
 }
 
 func (s *surface) dragImage(r platform.DragRequest, data uintptr) {
+	if r.Width <= 0 || r.Height <= 0 || len(r.Preview) < r.Width*r.Height*4 {
+		return
+	}
 	helper := dragHelper(&iidIDragSourceHelper)
 	if helper == 0 {
 		return
 	}
 	defer release(helper)
 	scale := float64(s.dpi()) / 96
+	if scale <= 0 {
+		scale = 1
+	}
 	w, h := max(int(float64(r.Width)*scale), 1), max(int(float64(r.Height)*scale), 1)
 	bi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	bi.Size = uint32(unsafe.Sizeof(bi))
 	var bits uintptr
 	bmp, _, _ := procCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bmp == 0 {
+	if bmp == 0 || bits == 0 {
+		if bmp != 0 {
+			procDeleteObject.Call(bmp)
+		}
 		return
 	}
-	defer procDeleteObject.Call(bmp)
 	pix := unsafe.Slice((*byte)(native(bits)), w*h*4)
-	for y := range h {
-		for x := range w {
-			i := (min(int(float64(y)/scale), r.Height-1)*r.Width + min(int(float64(x)/scale), r.Width-1)) * 4
-			copy(pix[(y*w+x)*4:][:4], r.Preview[i:i+4])
-		}
-	}
+	copyDragImagePixels(pix, w, h, r.Preview, r.Width, r.Height, scale)
+	hotX := min(max(int(float64(r.HotX)*scale), 0), w-1)
+	hotY := min(max(int(float64(r.HotY)*scale), 0), h-1)
 	image := struct {
 		Size   point
 		Offset point
 		Bitmap uintptr
 		Key    uint32
-	}{point{int32(w), int32(h)}, point{int32(float64(r.HotX) * scale), int32(float64(r.HotY) * scale)}, bmp, 0xFFFFFFFF}
-	comCall(helper, 3, uintptr(unsafe.Pointer(&image)), data)
+	}{point{int32(w), int32(h)}, point{int32(hotX), int32(hotY)}, bmp, 0xFFFFFFFF}
+	// IDragSourceHelper::InitializeFromBitmap takes ownership of hbmpDragImage
+	// on success; only delete the bitmap if initialization fails.
+	if failed(comCall(helper, 3, uintptr(unsafe.Pointer(&image)), data)) {
+		procDeleteObject.Call(bmp)
+	}
+}
+
+// copyDragImagePixels scales premultiplied BGRA preview pixels into a
+// non-premultiplied 32-bit BGRA DIB buffer for IDragSourceHelper::InitializeFromBitmap,
+// which performs the RGB*alpha multiplication itself.
+func copyDragImagePixels(dst []byte, w, h int, src []byte, srcW, srcH int, scale float64) {
+	for y := range h {
+		sy := min(int(float64(y)/scale), srcH-1)
+		for x := range w {
+			sx := min(int(float64(x)/scale), srcW-1)
+			i := (sy*srcW + sx) * 4
+			j := (y*w + x) * 4
+			b, g, r, a := src[i], src[i+1], src[i+2], src[i+3]
+			switch a {
+			case 0:
+				dst[j], dst[j+1], dst[j+2], dst[j+3] = 0, 0, 0, 0
+			case 255:
+				dst[j], dst[j+1], dst[j+2], dst[j+3] = b, g, r, 255
+			default:
+				ai := int(a)
+				dst[j] = byte(min(255, (int(b)*255+ai/2)/ai))
+				dst[j+1] = byte(min(255, (int(g)*255+ai/2)/ai))
+				dst[j+2] = byte(min(255, (int(r)*255+ai/2)/ai))
+				dst[j+3] = a
+			}
+		}
+	}
 }
 
 func oleDataBytes(data uintptr, f uint16) ([]byte, error) {

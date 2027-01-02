@@ -415,7 +415,8 @@ func (e *engine) layoutLayer(l *layer) {
 	maxW := max(e.layerWidth(l)-2*margin, 0)
 	w, h := e.measure(l.root, maxW, inf)
 	w = min(w, maxW)
-	if l.place.MatchWidth && a.W > 0 {
+	matchW := l.place.MatchWidth && a.W > 0
+	if matchW {
 		// As wide as the anchor, and as high as it is at that width.
 		w = min(a.W, maxW)
 		_, h = e.measure(l.root, w, inf)
@@ -493,12 +494,21 @@ func (e *engine) layoutLayer(l *layer) {
 		} else if side == SideLeft && w > left && right > left {
 			side = SideRight
 		}
-		y = along(a.Y, a.H, h, e.height, false)
+		room := right
+		if side == SideLeft {
+			room = left
+		}
+		if !matchW && room > 0 && w > room {
+			w, h = e.measure(l.root, room, inf)
+			w = min(w, maxW)
+		}
 		h = min(h, max(e.height-2*margin, 0))
+		y = along(a.Y, a.H, h, e.height, false)
 		x = a.X + a.W + gap
 		if side == SideLeft {
 			x = a.X - gap - w
 		}
+		x = max(min(x, e.layerWidth(l)-margin-w), margin)
 	}
 	if l.side != side {
 		l.side = side

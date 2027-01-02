@@ -274,6 +274,39 @@ func TestCodeEditorAppScrollMarkInsideFold(t *testing.T) {
 	assertNoUntracked(t, tt)
 }
 
+func TestCodeEditorFindScrollMarksOpaque(t *testing.T) {
+	var b strings.Builder
+	for i := range 80 {
+		if i == 30 {
+			b.WriteString("alpha needle omega\n")
+		} else {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+	}
+	st := &State{Buffer: NewBuffer(b.String())}
+	tt := newScrollMarkTester(t, func() { View(st).Style(fillStyle) })
+	ed := &st.ed
+	st.Find("needle")
+	tt.Frame()
+
+	// Find match marks on the scrollbar draw opaque in both light and dark
+	// themes rather than blending a translucent CurrentMatch into the track.
+	cm := ed.theme.CurrentMatch
+	checkScrollMark(t, tt, ed, st.LineTop(30), 5, style.RGB(cm.R, cm.G, cm.B))
+
+	tt.SetDark(true)
+	tt.Frame()
+	cm = ed.theme.CurrentMatch
+	checkScrollMark(t, tt, ed, st.LineTop(30), 5, style.RGB(cm.R, cm.G, cm.B))
+
+	// A transparent CurrentMatch stays hidden rather than turning opaque black.
+	st.Theme = &Theme{CurrentMatch: style.Transparent}
+	st.Refresh()
+	tt.Frame()
+	checkScrollMark(t, tt, ed, st.LineTop(30), 5, ed.theme.Background)
+	assertNoUntracked(t, tt)
+}
+
 func newScrollMarkTester(t *testing.T, view func()) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(view, 700, 160)

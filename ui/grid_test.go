@@ -552,6 +552,39 @@ func TestGridMargins(t *testing.T) {
 	})
 }
 
+// An item with only a row takes an implicit column rather than a taken cell,
+// keeping existing rows' occupancy when the grid widens.
+func TestGridRowOnlyItems(t *testing.T) {
+	two := sty.Of(sty.Columns(sty.Tracks(sty.Fixed(100), sty.Fixed(100))), sty.Width(200))
+	cell := func(w float32, attrs ...sty.Attr) sty.Attr {
+		return sty.Of(append(attrs, sty.Width(w), sty.Height(20), sty.RowStart(1))...)
+	}
+	b, _ := boxesOf(t, func() {
+		Box().Style(two).Children(func() {
+			cellBox("a", cell(100, sty.ColumnStart(1)))
+			cellBox("b", cell(100, sty.ColumnStart(2)))
+			cellBox("c", cell(30))
+		})
+		Box().Style(two).Children(func() {
+			cellBox("d", cell(100, sty.ColumnStart(1)))
+			cellBox("e", cell(130, sty.ColumnSpan(2)))
+		})
+		Box().Style(two).Children(func() {
+			cellBox("f", cell(100, sty.ColumnStart(1)))
+			cellBox("g", sty.Of(sty.Width(100), sty.Height(20), sty.RowStart(2), sty.ColumnStart(1)))
+			cellBox("h", cell(130, sty.ColumnSpan(2)))
+			cellBox("i", sty.Of(sty.Width(100), sty.Height(20)))
+			cellBox("j", sty.Of(sty.Width(30), sty.Height(20)))
+		})
+	}, 600, 400, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j")
+	checkBoxes(t, b, map[string]Rect{
+		"a": {0, 0, 100, 20}, "b": {100, 0, 100, 20}, "c": {200, 0, 30, 20},
+		"d": {0, 20, 100, 20}, "e": {100, 20, 130, 20},
+		"f": {0, 40, 100, 20}, "g": {0, 60, 100, 20}, "h": {100, 40, 130, 20},
+		"i": {100, 60, 100, 20}, "j": {200, 60, 30, 20},
+	})
+}
+
 // Items spanning several tracks that fit their content: the tracks are as
 // large together as the item asks, shared as CSS shares it (the boxes are
 // those of the same grids in Chrome).

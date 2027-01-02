@@ -281,3 +281,160 @@ func TestOleEffectAndMods(t *testing.T) {
 		t.Fatalf("oleMods = %v; want Shift|Ctrl|Alt", got)
 	}
 }
+
+func TestCopyDragImagePixelsUnpremultiplies(t *testing.T) {
+	// 2x1 premultiplied BGRA:
+	// pixel 0: fully transparent (stray RGB must become 0)
+	// pixel 1: 50% alpha (b=64, g=32, r=128, a=128 -> 128, 64, 255, 128)
+	// 2x2 test with opaque pixel and over-saturated clamp pixel.
+	src := []byte{
+		10, 20, 30, 0,
+		64, 32, 128, 128,
+		12, 34, 56, 255,
+		200, 128, 64, 128,
+	}
+	dst := make([]byte, 2*2*4)
+	copyDragImagePixels(dst, 2, 2, src, 2, 2, 1)
+	want := []byte{
+		0, 0, 0, 0,
+		128, 64, 255, 128,
+		12, 34, 56, 255,
+		255, 255, 128, 128,
+	}
+	if !bytes.Equal(dst, want) {
+		t.Fatalf("copyDragImagePixels = %v, want %v", dst, want)
+	}
+}
+
+func TestDragDataObjectExtraMediums(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dropOnce.Do(initDropTarget)
+
+	obj := newTransferData(transfer.TextData("hello"), "", false, false)
+	defer release(obj)
+
+	// TYMED_ISTREAM via SetData (owned=1) -> QueryGetData + GetData round-trip.
+	streamFmt := uint16(registerClipboardFormat("application/vnd.mygo.extra-stream"))
+	streamPayload := []byte("drag-context-stream")
+	stm := memStream(streamPayload)
+	if stm == 0 {
+		t.Fatal("memStream returned 0")
+	}
+	feStream := formatEtc{Format: streamFmt, Aspect: dvaspectContent, Index: -1, Tymed: tymedStream}
+	medStream := stgMedium{Tymed: tymedStream, Handle: stm}
+	if hr := comCall(obj, dataSetData, uintptr(unsafe.Pointer(&feStream)), uintptr(unsafe.Pointer(&medStream)), 1); failed(hr) {
+		release(stm)
+		t.Fatal(hresultError("SetData(TYMED_ISTREAM)", hr))
+	}
+	if hr := comCall(obj, dataQueryGetData, uintptr(unsafe.Pointer(&feStream))); failed(hr) {
+		t.Fatal(hresultError("QueryGetData(TYMED_ISTREAM)", hr))
+	}
+	var gotStream stgMedium
+	if hr := comCall(obj, dataGetData, uintptr(unsafe.Pointer(&feStream)), uintptr(unsafe.Pointer(&gotStream))); failed(hr) {
+		t.Fatal(hresultError("GetData(TYMED_ISTREAM)", hr))
+	}
+	defer procReleaseStgMedium.Call(uintptr(unsafe.Pointer(&gotStream)))
+	if gotStream.Tymed != tymedStream || gotStream.Handle == 0 {
+		t.Fatalf("GetData(TYMED_ISTREAM) returned %+v", gotStream)
+	}
+	if got, err := readDragStream(gotStream.Handle); err != nil || !bytes.Equal(got, streamPayload) {
+		t.Fatalf("readDragStream = %q, %v; want %q", got, err, streamPayload)
+	}
+	// A second GetData gets an independent stream positioned at 0 even after
+	// the first stream was read to EOF.
+	var gotStream2 stgMedium
+	if hr := comCall(obj, dataGetData, uintptr(unsafe.Pointer(&feStream)), uintptr(unsafe.Pointer(&gotStream2))); failed(hr) {
+		t.Fatal(hresultError("GetData(TYMED_ISTREAM #2)", hr))
+	}
+	defer procReleaseStgMedium.Call(uintptr(unsafe.Pointer(&gotStream2)))
+	buf := make([]byte, len(streamPayload)+8)
+	var n uint32
+	if hr := comCall(gotStream2.Handle, 3, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&n))); failed(hr) {
+		t.Fatal(hresultError("IStream::Read(#2)", hr))
+	}
+	if !bytes.Equal(buf[:n], streamPayload) {
+		t.Fatalf("second GetData(TYMED_ISTREAM) read %q, want %q", buf[:n], streamPayload)
+	}
+
+	// TYMED_GDI via SetData (owned=0) -> QueryGetData + GetData returns a valid bitmap copy.
+	bi := bitmapInfoHeader{Width: 2, Height: -2, Planes: 1, BitCount: 32}
+	bi.Size = uint32(unsafe.Sizeof(bi))
+	var bits uintptr
+	bmp, _, _ := procCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 {
+		t.Fatal("CreateDIBSection returned 0")
+	}
+	defer procDeleteObject.Call(bmp)
+	gdiFmt := uint16(registerClipboardFormat("application/vnd.mygo.extra-gdi"))
+	feGDI := formatEtc{Format: gdiFmt, Aspect: dvaspectContent, Index: -1, Tymed: tymedGDI}
+	medGDI := stgMedium{Tymed: tymedGDI, Handle: bmp}
+	if hr := comCall(obj, dataSetData, uintptr(unsafe.Pointer(&feGDI)), uintptr(unsafe.Pointer(&medGDI)), 0); failed(hr) {
+		t.Fatal(hresultError("SetData(TYMED_GDI)", hr))
+	}
+	if hr := comCall(obj, dataQueryGetData, uintptr(unsafe.Pointer(&feGDI))); failed(hr) {
+		t.Fatal(hresultError("QueryGetData(TYMED_GDI)", hr))
+	}
+	var gotGDI stgMedium
+	if hr := comCall(obj, dataGetData, uintptr(unsafe.Pointer(&feGDI)), uintptr(unsafe.Pointer(&gotGDI))); failed(hr) {
+		t.Fatal(hresultError("GetData(TYMED_GDI)", hr))
+	}
+	defer procReleaseStgMedium.Call(uintptr(unsafe.Pointer(&gotGDI)))
+	if gotGDI.Tymed != tymedGDI || gotGDI.Handle == 0 {
+		t.Fatalf("GetData(TYMED_GDI) returned %+v", gotGDI)
+	}
+
+	// EnumFormatEtc advertises the stored TYMED for extra formats.
+	var enum uintptr
+	if hr := comCall(obj, dataEnumFormatEtc, 1, uintptr(unsafe.Pointer(&enum))); hr != sOK {
+		t.Fatal(hresultError("EnumFormatEtc", hr))
+	}
+	defer release(enum)
+	gotTymed := map[uint16]uint32{}
+	for {
+		var fe formatEtc
+		if comCall(enum, 3, 1, uintptr(unsafe.Pointer(&fe)), 0) != sOK {
+			break
+		}
+		gotTymed[fe.Format] = fe.Tymed
+	}
+	if gotTymed[streamFmt] != tymedStream {
+		t.Fatalf("EnumFormatEtc stream format tymed = %d, want %d", gotTymed[streamFmt], tymedStream)
+	}
+	if gotTymed[gdiFmt] != tymedGDI {
+		t.Fatalf("EnumFormatEtc GDI format tymed = %d, want %d", gotTymed[gdiFmt], tymedGDI)
+	}
+}
+
+func TestDragImageInitializesHelper(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dropOnce.Do(initDropTarget)
+
+	helper := dragHelper(&iidIDragSourceHelper)
+	if helper == 0 {
+		t.Skip("CLSID_DragDropHelper unavailable")
+	}
+	release(helper)
+
+	obj := newTransferData(transfer.TextData("tab"), "", false, false)
+	defer release(obj)
+
+	preview := bytes.Repeat([]byte{40, 80, 120, 255}, 16*8)
+	s := &surface{w: &window{}}
+	s.dragImage(platform.DragRequest{
+		Preview: preview,
+		Width:   16,
+		Height:  8,
+		HotX:    4,
+		HotY:    4,
+	}, obj)
+
+	bitsFmt := uint16(registerClipboardFormat("DragImageBits"))
+	fe := nativeFormat(bitsFmt)
+	var med stgMedium
+	if hr := comCall(obj, dataGetData, uintptr(unsafe.Pointer(&fe)), uintptr(unsafe.Pointer(&med))); failed(hr) {
+		t.Fatalf("expected DragImageBits on IDataObject after dragImage: %v", hresultError("GetData(DragImageBits)", hr))
+	}
+	procReleaseStgMedium.Call(uintptr(unsafe.Pointer(&med)))
+}

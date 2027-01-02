@@ -1425,7 +1425,11 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 			}
 		}
 		// Matches in the middle.
-		if ed.find.open {
+		// The translucent match color blends into a light track: draw
+		// non-transparent marks opaque in either theme.
+		if ed.find.open && ct.CurrentMatch.A > 0 {
+			cm := ct.CurrentMatch
+			cm.A = 255
 			last := float32(-10)
 			for i, m := range ed.find.matches {
 				if i > 20000 {
@@ -1437,7 +1441,7 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 					continue
 				}
 				last = yy
-				mark(y, v.lineHeight, 3, 4, ct.CurrentMatch)
+				mark(y, v.lineHeight, 3, 4, cm)
 			}
 		}
 		// App marks and diagnostics on the right, with diagnostics above.

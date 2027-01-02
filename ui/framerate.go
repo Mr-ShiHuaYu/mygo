@@ -20,6 +20,9 @@ type pacer struct {
 	// timing is set while a timer of the drawings marks one to paint
 	// again: the frame it asks for is one the lower rate is for.
 	timing bool
+	// dragged is set once a frame is asked for during a press, scroll bar
+	// drag, or value drag, as one that moves with each pointer move.
+	dragged bool
 }
 
 // refreshHost is a host that knows how often its display refreshes, and
@@ -68,7 +71,8 @@ func (p *Painter) AnimationFrameRate(fps float32) {
 		e.pacing = pc
 		e.afterFrame(func() { e.pace(pc) })
 		e.unpace = func() {
-			if pc.told != 0 && !pc.timing {
+			if !pc.timing {
+				pc.dragged = e.pressed != 0 || e.barDrag.id != 0 || e.gesture != nil && e.gesture.dragging()
 				e.tellRate(pc, 0)
 			}
 		}
@@ -100,13 +104,16 @@ func (p *Painter) AnimationFrameRate(fps float32) {
 // pace tells the surface how often the display need refresh after a
 // frame: at the rate the drawings asked for while nothing else moves (a
 // track, a finger, a wheel's glide, a frame loop: engine.moves), else at
-// its own (0).
+// its own (0). A press that drags has it at its own rate too: told the
+// lower one, the display comes late for the frame of the next move, though
+// that raises the rate again (engine.wake).
 func (e *engine) pace(pc *pacer) {
 	rate := pc.rate
 	pc.rate = 0
-	if len(e.again) > 0 || e.moves() || len(pc.due) == 0 {
+	if pc.dragged || len(e.again) > 0 || e.moves() || len(pc.due) == 0 {
 		rate = 0
 	}
+	pc.dragged = false
 	e.tellRate(pc, rate)
 }
 

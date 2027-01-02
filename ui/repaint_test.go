@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"testing"
 	"time"
@@ -246,6 +247,149 @@ func TestAnimationFrameRateWheelGlide(t *testing.T) {
 	if tt.h.frameRate != 5 {
 		t.Errorf("after the glide: told the surface %v frames a second, want 5 again", tt.h.frameRate)
 	}
+}
+
+// A press that drags an element moves it at the display's rate all the
+// while, as a scroll does, though a drawing beside it paints at a low
+// rate, which it is told again once the pointer holds still or lets go.
+func TestAnimationFrameRateDrag(t *testing.T) {
+	for _, touch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("touch=%t", touch), func(t *testing.T) {
+			tt := NewTester(func() {
+				x := NewAnimated(0, Animation{})
+				Box().Style(style.Width(16), style.Height(16)).Draw(func(p *Painter, r Rect) { p.AnimationFrameRate(30) })
+				Box().Style(style.Width(200), style.Height(200), LivePose(AnimatedPose{X: x})).OnPointer(func(ev PointerEvent) { x.Jump(ev.X) })
+			}, 400, 400)
+			defer tt.Close()
+			if touch {
+				tt.e.enableTouch()
+			}
+			tt.h.hz = 120
+			const refresh = time.Second / 120
+			x := 50.0
+			send := func(kind platform.SurfaceEventKind) {
+				ev := platform.SurfaceEvent{Kind: kind, X: x, Y: 100, Clicks: 1, Touch: touch}
+				if touch {
+					ev.Pointer = platform.PointerTouch
+				}
+				tt.e.event(ev)
+			}
+			paced := func(when string) {
+				t.Helper()
+				tt.Advance(100 * time.Millisecond)
+				if tt.h.frameRate != 30 {
+					t.Errorf("%s: told the surface %v frames a second, want 30", when, tt.h.frameRate)
+				}
+			}
+			tt.e.markAll(dirtyPaint)
+			tt.Frame()
+			paced("before the press")
+			send(platform.PointerDown)
+			for i := range 24 {
+				x += 3
+				send(platform.PointerMove)
+				if tt.Advance(refresh); tt.h.frameRate != 0 {
+					t.Errorf("after frame %d of the drag: told the surface %v frames a second, want the display's (0)", i, tt.h.frameRate)
+				}
+			}
+			paced("held still")
+			x += 3
+			send(platform.PointerMove)
+			tt.Advance(refresh)
+			send(platform.PointerUp)
+			paced("let go")
+		})
+	}
+	// Dragging a scroll bar thumb or a Drag value clears e.pressed; both
+	// still keep the display's rate while moving and restore the drawing's
+	// rate when held still or let go.
+	t.Run("scrollbar", func(t *testing.T) {
+		var sc Element
+		tt := NewTester(func() {
+			Column().Children(func() {
+				Box().Style(style.Width(16), style.Height(16)).Draw(func(p *Painter, r Rect) { p.AnimationFrameRate(30) })
+				sc = ScrollView().Style(style.Width(200), style.Height(200)).Children(func() {
+					Box().Style(style.Width(200), style.Height(1000), style.NoShrink(true))
+				})
+			})
+		}, 400, 400)
+		defer tt.Close()
+		tt.SetPreferences(Preferences{AlwaysShowScrollbars: true})
+		tt.h.hz = 120
+		const refresh = time.Second / 120
+		paced := func(when string) {
+			t.Helper()
+			tt.Advance(100 * time.Millisecond)
+			if tt.h.frameRate != 30 {
+				t.Errorf("%s: told the surface %v frames a second, want 30", when, tt.h.frameRate)
+			}
+		}
+		tt.e.markAll(dirtyPaint)
+		tt.Frame()
+		paced("before the drag")
+		g := tt.e.barGeometry(sc.node(), tt.e.absRect(sc.node()))
+		x, y := float64(g.v.X+g.v.W/2), float64(g.v.Y+g.v.H/2)
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerDown, X: x, Y: y, Clicks: 1})
+		if tt.e.barDrag.id == 0 {
+			t.Fatal("the scroll bar's drag did not start")
+		}
+		for i := range 24 {
+			y += 3
+			tt.e.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y})
+			if tt.Advance(refresh); tt.h.frameRate != 0 {
+				t.Errorf("after frame %d of the drag: told the surface %v frames a second, want the display's (0)", i, tt.h.frameRate)
+			}
+		}
+		paced("held still")
+		y += 3
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y})
+		tt.Advance(refresh)
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerUp, X: x, Y: y})
+		paced("let go")
+	})
+	t.Run("value", func(t *testing.T) {
+		tt := NewTester(func() {
+			Column().Children(func() {
+				Box().Style(style.Width(16), style.Height(16)).Draw(func(p *Painter, r Rect) { p.AnimationFrameRate(30) })
+				Box().Label("Card").Style(style.Width(100), style.Height(40)).Drag("card")
+			})
+		}, 400, 400)
+		defer tt.Close()
+		tt.h.hz = 120
+		const refresh = time.Second / 120
+		paced := func(when string) {
+			t.Helper()
+			tt.Advance(100 * time.Millisecond)
+			if tt.h.frameRate != 30 {
+				t.Errorf("%s: told the surface %v frames a second, want 30", when, tt.h.frameRate)
+			}
+		}
+		tt.e.markAll(dirtyPaint)
+		tt.Frame()
+		paced("before the drag")
+		card, _ := tt.Find("Card")
+		x, y := float64(card.Center().X), float64(card.Center().Y)
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerDown, X: x, Y: y, Clicks: 1})
+		x += 10
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y})
+		if tt.e.gesture == nil || !tt.e.gesture.dragging() {
+			t.Fatal("the value drag did not start")
+		}
+		tt.Advance(refresh)
+		for i := range 24 {
+			x += 3
+			tt.e.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y})
+			if tt.Advance(refresh); tt.h.frameRate != 0 {
+				t.Errorf("after frame %d of the drag: told the surface %v frames a second, want the display's (0)", i, tt.h.frameRate)
+			}
+		}
+		paced("held still")
+		x += 3
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y})
+		tt.Advance(refresh)
+		tt.e.event(platform.SurfaceEvent{Kind: platform.PointerUp, X: x, Y: y})
+		paced("let go")
+	})
 }
 
 // partsView is a window of elements painting what does not move, and of

@@ -214,7 +214,9 @@ func newTextEdit(e *engine, id nodeID, value *Signal[string], buf *TextBuffer, m
 	ed.anchor = ed.caret
 	x := e.x(id)
 	x.widget = ed
-	x.scrollOf().onScroll = ed.scrollBy
+	if multi {
+		x.scrollOf().onScroll = ed.scrollBy
+	}
 	e.n(id).flags |= flagTextInput | flagFocusable | flagClickable
 	m := x.moreOf()
 	m.onKey = ed.key

@@ -28,7 +28,7 @@ ui.Column().Style(cardStyle).Focusable().OnPointer(func(ev ui.PointerEvent) {
 - **`OnPointerMove(func(x, y float32))`** 在未按下的指针移过元素或其子元素时运行（指针静止时修饰键变化也会再次运行），`(x, y)` 位于元素的盒子中。
 - **`c.Modifiers()`** 返回截至上一个输入事件时按住的修饰键（`ui.Shift`、`ui.Ctrl`、`ui.Alt`、`ui.Super`、`ui.Cmd`）。
 - **`OnPressOutside(func())`** 在指针于元素、其子元素以及附着在它们上的浮层之外按下时运行（对于浮层中的元素，浮层所附着的元素也不算外部）；这次按下会继续交给指针下的东西。**`OnPressInside(func())`** 在内部按下时运行，但不会从被按下的东西那里拿走这次按下。
-- **`ObserveInput(func(ui.InputEvent))`** 在按键、文本、编辑命令和按下到达元素或其内部元素之前看到它们，但不拿走它们，就像在捕获阶段监听的祖先：一个在其中第一次按键就停止的演示，一个在某个字段被输入后就隐藏提示的面板。
+- **`ObserveInput(func(ui.InputEvent))`** 在按键、文本、编辑命令、按下和辅助技术的操作（`ui.InputAccess`）到达元素或其内部元素之前看到它们，但不拿走它们，就像在捕获阶段监听的祖先：一个在其中第一次按键就停止的演示，一个在某个字段被输入后就隐藏提示的面板。
 
 元素把指针事件交给指针下最内层的目标：可单击的行中的按钮接收它自己的单击。辅助单击（或 macOS 上按住 Control 单击）打开最内层的 `ContextMenu` 或 `PopoverMenu`。
 
@@ -201,7 +201,7 @@ ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).
 - `Element.DragAxis(axes...)` 让带 `OnPointer` 的元素沿 `s.Horizontal`、`s.Vertical` 或两个轴认领触摸拖动（不传参数或同时传入两轴即认领两轴，如 XY 面板或专用调节条）。未调用 `DragAxis`（或 `DragWhere`）的 `OnPointer` 元素会把两个轴都交给周围可滚动的内容，与元素的宽高无关；从控件外部开始的拖动仍会滚动它。鼠标从其内部可点击的元素上也能拖动它，该元素随后不会收到点击。
 - `Element.DragWhere(func(x, y float32) bool)` 说明手指在带 `OnPointer` 的元素的哪些位置拖动它：手指落在元素框内函数返回 `true` 的点上时（坐标与 `PointerEvent` 的 `X` 和 `Y` 相同），元素立即接管手指，无论它往哪个方向移动。在其他位置，手指滚动那里的内容，即带 `OnScroll` 的元素本身或它外围的内容，`DragAxis` 认领的轴除外。这样，自己绘制全部内容的控件可以让手指滚动内容，同时仍能拖动滚动条的滑块。鼠标可以拖动整个元素。
 - `Element.PullToRefresh(refreshing, fn)` 为滚动容器添加下拉刷新，拉过阈值时调用 `fn`，由 `refreshing`（`*ui.Signal[bool]`）跟踪完成。
-- `Element.KeyboardDismiss()` 在手指于元素内开始拖动时清除焦点并收起软键盘。
+- `Element.KeyboardDismiss()` 在手指于元素内开始拖动时清除焦点并收起软键盘。手指滚动的若是已聚焦输入框自身的文字（如表单中的长 `TextArea`），键盘保持不动，除非该输入框自己设置了 `KeyboardDismiss`。
 
 ## 拖入的文件
 

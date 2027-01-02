@@ -92,7 +92,8 @@ ui.Column().Style(cardStyle).Focusable().OnPointer(func(ev ui.PointerEvent) {
   press went to what is under the pointer: the focus has moved to what it
   pressed.
 - **`ObserveInput(func(ui.InputEvent))`** sees the keys, text, edit
-  commands and presses that come to the element or to one inside it,
+  commands, presses and actions of assistive technology
+  (`ui.InputAccess`) that come to the element or to one inside it,
   before they get there and without taking them, as an ancestor
   listening in the capture phase: a demo that stops at the first key
   pressed in it, a panel that hides a hint once one of its fields is
@@ -428,7 +429,9 @@ On touchscreens (Windows, Linux, browsers, iOS and Android):
   container, calling `fn` when pulled past the threshold while
   `refreshing` (`*ui.Signal[bool]`) tracks completion.
 - `Element.KeyboardDismiss()` clears focus and dismisses the software
-  keyboard when a finger begins panning inside the element.
+  keyboard when a finger begins panning inside the element. A finger that
+  scrolls the text of the focused input, as a long `TextArea` in a form,
+  keeps the keyboard, unless the input itself has `KeyboardDismiss`.
 
 ## Dropped files
 
