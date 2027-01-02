@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"image/png"
@@ -74,7 +75,7 @@ func DecodeBitmapScaled(data []byte, maxSide int) (*Bitmap, error) {
 	if s, ok := decodeBitmapScaledPNG(data, maxSide); ok {
 		return &Bitmap{img: s, w: s.W, h: s.H}, nil
 	}
-	img, err := decodeRegistered(data)
+	img, err := decodeRegistered(data, maxSide)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +131,8 @@ func shrunkSize(w, h, maxSide int) (int, int) {
 }
 
 // shrinkDecoded is shrinkImage(scene.NewImage(img), maxSide), converting only
-// the rows of img that one row of the result covers at a time.
+// a bounded strip of rows of img at a time so shrinking a large photo to a
+// tiny maxSide never allocates the full RGBA image.
 func shrinkDecoded(img image.Image, maxSide int) *scene.Image {
 	b := img.Bounds()
 	w, h := shrunkSize(b.Dx(), b.Dy(), maxSide)
@@ -141,13 +143,61 @@ func shrinkDecoded(img image.Image, maxSide int) *scene.Image {
 		return shrinkTo(scene.NewImage(img), w, h)
 	}
 	out := make([]byte, 4*w*h)
-	rows := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()/h+1))
+	maxStrip := 1
+	if b.Dx() > 0 {
+		maxStrip = max(1, (1<<20)/(4*b.Dx()))
+	}
+	strip := min(b.Dy()/h+1, maxStrip)
+	rows := image.NewRGBA(image.Rect(0, 0, b.Dx(), strip))
+	var sums [][4]uint64
+	if b.Dy()/h+1 > strip {
+		sums = make([][4]uint64, w)
+	}
 	for y := range h {
 		y0, y1 := shrinkSpan(y, h, b.Dy())
-		draw.Draw(rows, image.Rect(0, 0, b.Dx(), y1-y0), img, image.Pt(b.Min.X, b.Min.Y+y0), draw.Src)
-		shrinkRow(out[4*w*y:4*w*(y+1)], rows.Pix, b.Dx(), y1-y0)
+		if y1-y0 <= strip {
+			draw.Draw(rows, image.Rect(0, 0, b.Dx(), y1-y0), img, image.Pt(b.Min.X, b.Min.Y+y0), draw.Src)
+			shrinkRow(out[4*w*y:4*w*(y+1)], rows.Pix, b.Dx(), y1-y0)
+			continue
+		}
+		clear(sums)
+		for sy := y0; sy < y1; sy += strip {
+			n := min(strip, y1-sy)
+			draw.Draw(rows, image.Rect(0, 0, b.Dx(), n), img, image.Pt(b.Min.X, b.Min.Y+sy), draw.Src)
+			addShrinkRows(sums, rows.Pix, b.Dx(), n)
+		}
+		finishShrinkRow(out[4*w*y:4*w*(y+1)], sums, b.Dx(), y1-y0)
 	}
 	return scene.NewImageRGBA(w, h, out)
+}
+
+func addShrinkRows(sums [][4]uint64, pix []byte, width, rows int) {
+	w := len(sums)
+	for x := range w {
+		x0, x1 := shrinkSpan(x, w, width)
+		s := &sums[x]
+		for sy := range rows {
+			row := pix[sy*width*4:]
+			for sx := x0; sx < x1; sx++ {
+				s[0] += uint64(row[sx*4])
+				s[1] += uint64(row[sx*4+1])
+				s[2] += uint64(row[sx*4+2])
+				s[3] += uint64(row[sx*4+3])
+			}
+		}
+	}
+}
+
+func finishShrinkRow(out []byte, sums [][4]uint64, width, rows int) {
+	w := len(sums)
+	for x := range w {
+		x0, x1 := shrinkSpan(x, w, width)
+		n := uint64(x1-x0) * uint64(rows)
+		s := sums[x]
+		for k := range 4 {
+			out[x*4+k] = byte((s[k] + n/2) / n)
+		}
+	}
 }
 
 // shrinkTo shrinks s to w×h, no larger on either side, averaging each
@@ -192,15 +242,19 @@ func shrinkRow(out, pix []byte, width, rows int) {
 // maxBitmapPixels caps the decoded dimensions of DecodeBitmap and
 // DecodeBitmapScaled at 64 Mi pixels (256 MiB in RGBA), matching
 // maxStreamPNGAllocation, NewAPNGDecoder, NewGIFDecoder, and ui/netimage.
+// A picture shrunk as it is converted, never whole in RGBA, may have more, as
+// far as its decoder holds no more bytes than those (jpegNeeds): a phone's
+// photo of 108 megapixels takes 155 MiB.
 const maxBitmapPixels = maxStreamPNGAllocation / 4
 
 // decodeRegistered decodes data in a format registered with package image, in
 // the colors it has. golang.org/x/image/webp gives the planes of a WebP with
 // losses as it keeps them, from 16 to 235 and 240, in the types of package
 // image, whose planes go from 0 to 255: its white would show gray
-// (golang/go#40173). Another decoder's RGBA is left as it is.
-func decodeRegistered(data []byte) (image.Image, error) {
-	if err := checkBitmapConfig(data); err != nil {
+// (golang/go#40173). Another decoder's RGBA is left as it is. The picture is
+// to be shrunk to maxSide, or kept whole with 0.
+func decodeRegistered(data []byte, maxSide int) (image.Image, error) {
+	if err := checkBitmapConfig(data, maxSide); err != nil {
 		return nil, err
 	}
 	img, format, err := image.Decode(bytes.NewReader(data))
@@ -243,7 +297,7 @@ func decodeImage(data []byte) (*scene.Image, error) {
 	if pngTooShort(data) {
 		return nil, png.FormatError("not enough pixel data")
 	}
-	img, err := decodeRegistered(data)
+	img, err := decodeRegistered(data, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -285,21 +339,31 @@ func pngTooShort(data []byte) bool {
 }
 
 // checkBitmapConfig reads the image header without allocating pixel buffers
-// and refuses images over maxBitmapPixels or files too short to hold the
-// pixel data their header claims.
-func checkBitmapConfig(data []byte) error {
+// and refuses images over maxBitmapPixels, or too large to shrink to maxSide,
+// or files too short to hold the pixel data their header claims.
+func checkBitmapConfig(data []byte, maxSide int) error {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil
 	}
-	if cfg.Width < 0 || cfg.Height < 0 ||
-		uint64(cfg.Width) > maxBitmapPixels || uint64(cfg.Height) > maxBitmapPixels ||
-		uint64(cfg.Width)*uint64(cfg.Height) > maxBitmapPixels {
-		return fmt.Errorf("ui: %d×%d pixels is too many", cfg.Width, cfg.Height)
+	tooMany := func(w, h int) bool {
+		return w < 0 || h < 0 || uint64(w) > maxBitmapPixels || uint64(h) > maxBitmapPixels || uint64(w)*uint64(h) > maxBitmapPixels
+	}
+	var held uint64
+	var short bool
+	if format == "jpeg" {
+		held, short = jpegNeeds(data)
+	}
+	if tooMany(cfg.Width, cfg.Height) {
+		// image/jpeg makes RGBA or CMYK of other colors, whole.
+		planes := held > 0 && (cfg.ColorModel == color.YCbCrModel || cfg.ColorModel == color.GrayModel)
+		if !planes || held > 4*maxBitmapPixels || tooMany(shrunkSize(cfg.Width, cfg.Height, maxSide)) {
+			return fmt.Errorf("ui: %d×%d pixels is too many", cfg.Width, cfg.Height)
+		}
 	}
 	switch format {
 	case "jpeg":
-		if jpegTooShort(data) {
+		if short {
 			return jpeg.FormatError("not enough pixel data")
 		}
 	case "gif":
@@ -318,12 +382,14 @@ func checkBitmapConfig(data []byte) error {
 	return nil
 }
 
-// jpegTooShort reports whether a JPEG's first scan (baseline, extended
-// sequential, or progressive DC) needs more 8×8 blocks than all the bytes
-// after its SOS header could hold at the minimum of 1 bit per block.
-func jpegTooShort(data []byte) bool {
+// jpegNeeds returns how many bytes image/jpeg holds to decode a JPEG, its
+// planes and for a progressive one its coefficients, 0 if its header is not
+// whole, and whether its first scan (baseline, extended sequential, or
+// progressive DC) needs more 8×8 blocks than all the bytes after its SOS
+// header could hold at the minimum of 1 bit per block.
+func jpegNeeds(data []byte) (held uint64, short bool) {
 	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
-		return false
+		return held, false
 	}
 	type comp struct {
 		id   byte
@@ -345,7 +411,7 @@ func jpegTooShort(data []byte) bool {
 			i++
 		}
 		if i >= len(data) {
-			return false
+			return held, false
 		}
 		marker := data[i]
 		i++
@@ -353,14 +419,14 @@ func jpegTooShort(data []byte) bool {
 			continue
 		}
 		if marker == 0xd9 {
-			return false
+			return held, false
 		}
 		if i+2 > len(data) {
-			return false
+			return held, false
 		}
 		segLen := int(binary.BigEndian.Uint16(data[i:]))
 		if segLen < 2 || i+segLen > len(data) {
-			return false
+			return held, false
 		}
 		seg := data[i+2 : i+segLen]
 		i += segLen
@@ -368,16 +434,16 @@ func jpegTooShort(data []byte) bool {
 		switch marker {
 		case 0xc0, 0xc1, 0xc2: // SOF0, SOF1, SOF2
 			if sawSOF || len(seg) < 6 {
-				return false
+				return held, false
 			}
 			nComp = int(seg[5])
 			if (nComp != 1 && nComp != 3 && nComp != 4) || len(seg) != 6+3*nComp {
-				return false
+				return held, false
 			}
 			h = int(binary.BigEndian.Uint16(seg[1:3]))
 			w = int(binary.BigEndian.Uint16(seg[3:5]))
 			if w == 0 || h == 0 {
-				return false
+				return held, false
 			}
 			progressive = marker == 0xc2
 			maxH, maxV = 0, 0
@@ -385,7 +451,7 @@ func jpegTooShort(data []byte) bool {
 				hv := seg[7+3*c]
 				ch, cv := int(hv>>4), int(hv&0x0f)
 				if ch < 1 || ch > 4 || cv < 1 || cv > 4 {
-					return false
+					return held, false
 				}
 				if nComp == 1 {
 					ch, cv = 1, 1
@@ -394,17 +460,43 @@ func jpegTooShort(data []byte) bool {
 				maxH, maxV = max(maxH, ch), max(maxV, cv)
 			}
 			sawSOF = true
+			mcus := uint64((w+8*maxH-1)/(8*maxH)) * uint64((h+8*maxV-1)/(8*maxV))
+			var coeffs uint64
+			for _, c := range comps[:nComp] {
+				coeffs += mcus * uint64(64*c.h*c.v)
+			}
+			held = coeffs
+			if nComp == 3 {
+				// Non-standard subsampling makes image/jpeg allocate 3 full
+				// 4:4:4 planes (flex mode in image/jpeg/scan.go).
+				standard := comps[1].h == comps[2].h && comps[1].v == comps[2].v &&
+					maxH == comps[0].h && maxV == comps[0].v &&
+					maxH%comps[1].h == 0 && maxV%comps[1].v == 0
+				if standard {
+					switch (maxH/comps[1].h)<<4 | (maxV / comps[1].v) {
+					case 0x11, 0x12, 0x21, 0x22, 0x41, 0x42:
+					default:
+						standard = false
+					}
+				}
+				if !standard {
+					held = 3 * mcus * uint64(64*maxH*maxV)
+				}
+			}
+			if progressive {
+				held += 4 * coeffs // an int32 for each coefficient
+			}
 		case 0xda: // SOS
 			if !sawSOF || len(seg) < 4 {
-				return false
+				return held, false
 			}
 			scanComps := int(seg[0])
 			if scanComps < 1 || scanComps > nComp || len(seg) != 4+2*scanComps {
-				return false
+				return held, false
 			}
 			if progressive && seg[1+2*scanComps] != 0 {
 				// Progressive AC scans can skip up to 32767 blocks per EOBRUN.
-				return false
+				return held, false
 			}
 			mxx := (w + 8*maxH - 1) / (8 * maxH)
 			myy := (h + 8*maxV - 1) / (8 * maxV)
@@ -422,7 +514,7 @@ func jpegTooShort(data []byte) bool {
 					}
 				}
 				if !found {
-					return false
+					return held, false
 				}
 			} else {
 				totalHV := 0
@@ -437,16 +529,16 @@ func jpegTooShort(data []byte) bool {
 						}
 					}
 					if !found {
-						return false
+						return held, false
 					}
 				}
 				blocks = uint64(mxx) * uint64(myy) * uint64(totalHV)
 			}
 			rem := uint64(len(data) - i)
-			return blocks > 64 && (blocks-65)/8 >= rem
+			return held, blocks > 64 && (blocks-65)/8 >= rem
 		}
 	}
-	return false
+	return held, false
 }
 
 // maxGIFLZWRatio is the most pixels per byte a 12-bit GIF LZW stream can

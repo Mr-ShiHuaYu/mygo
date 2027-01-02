@@ -279,7 +279,8 @@ func (e *engine) hitIn(id nodeID, p Point, ox, oy float32) nodeID {
 	if n.lifted && e.hitLift != id {
 		return 0 // flying, it is found over its layer (lifter)
 	}
-	if n.flags&(flagHidden|flagRemoved|flagExiting) != 0 || len(e.inertRoots) > 0 && slices.Contains(e.inertRoots, id) {
+	covers := e.inertCover(id)
+	if n.flags&(flagHidden|flagRemoved|flagExiting) != 0 || e.inertRoot(id) && !covers {
 		return 0
 	}
 	if x := e.ext[id]; x != nil && x.ignore {
@@ -307,6 +308,12 @@ func (e *engine) hitIn(id nodeID, p Point, ox, oy float32) nodeID {
 		}
 	}
 	in := n.kind != kindGroup && e.holds(id, Rect{x, y, n.w, n.h}, p)
+	if covers {
+		if in {
+			return id
+		}
+		return 0
+	}
 	if n.kind == kindGroup {
 		x, y = ox, oy
 	} else if !in {
@@ -1121,6 +1128,9 @@ func (e *engine) pointerDown(p Point, button, clicks int, mods Modifiers) {
 
 // pointerTo tells id's pointer handler of an event.
 func (e *engine) pointerTo(id nodeID, k PointerEventKind, p Point, button, clicks int) {
+	if k == PointerPress && button == 0 {
+		e.pressEscape = false
+	}
 	x := e.ext[id]
 	var fn func(PointerEvent)
 	if x != nil {
@@ -1156,6 +1166,10 @@ func (e *engine) pointerTo(id nodeID, k PointerEventKind, p Point, button, click
 // pressed and clicks nothing, a value dragged drops nowhere, and the
 // next press starts anew.
 func (e *engine) endPress() {
+	if e.touch != nil {
+		// End the finger too, so moving it cannot start the drag again.
+		e.touch.pointer(&platform.SurfaceEvent{Kind: platform.PointerCancel, Touch: true, Canceled: true})
+	}
 	e.liftFocus.on = false
 	if e.pressed != 0 || e.gesture != nil || e.barDrag.id != 0 || e.menuRelease != nil {
 		e.pointerUp(e.pointer, e.pressButton, true, e.mods)
@@ -1215,7 +1229,7 @@ func (e *engine) pointerUp(p Point, button int, canceled bool, mods Modifiers) {
 		}
 		return
 	}
-	e.pressed = 0
+	e.pressed, e.pressEscape = 0, false
 	e.pressBy = PointerMouse
 	e.setState(id, statePressed, false)
 	if e.n(id).flags&flagRemoved != 0 {
@@ -1383,6 +1397,9 @@ func (e *engine) setFocus(id nodeID, keyboard bool) {
 				}
 			}
 		}
+		if w, ok := e.web.(keyboardFollower); ok {
+			w.focusSet(id, id)
+		}
 		return
 	}
 	old := e.focused
@@ -1453,6 +1470,9 @@ func (e *engine) setFocus(id nodeID, keyboard bool) {
 	e.focusOrigin = id
 	e.moveWithin(id)
 	e.mark(e.root, dirtyAccess)
+	if w, ok := e.web.(keyboardFollower); ok {
+		w.focusSet(from, id)
+	}
 	if e.wakeFocus != nil {
 		e.wakeFocus(from, id)
 	}
@@ -1487,6 +1507,10 @@ func (e *engine) rawKey(k KeyEvent) bool {
 func (e *engine) key(k KeyEvent) bool {
 	e.setMods(k.Mods)
 	if k.Key == KeyEscape && e.gesture != nil && e.gesture.escape() {
+		return true
+	}
+	if k.Key == KeyEscape && k.Mods == 0 && e.pressed != 0 && e.pressEscape {
+		e.endPress()
 		return true
 	}
 	if e.spatial != nil && e.spatial.key(k, true) {
@@ -2034,7 +2058,8 @@ func (e *engine) hitAny(id nodeID, p Point, ox, oy float32, inert bool) nodeID {
 
 func (e *engine) hitWalk(id nodeID, p Point, ox, oy float32, mode hitMode) nodeID {
 	n := e.n(id)
-	if n.flags&(flagHidden|flagRemoved|flagExiting) != 0 || mode != hitAnyInert && len(e.inertRoots) > 0 && slices.Contains(e.inertRoots, id) {
+	covers := mode != hitAnyInert && e.inertCover(id)
+	if n.flags&(flagHidden|flagRemoved|flagExiting) != 0 || mode != hitAnyInert && e.inertRoot(id) && !covers {
 		return 0
 	}
 	if x := e.ext[id]; x != nil && x.ignore {
@@ -2065,6 +2090,12 @@ func (e *engine) hitWalk(id nodeID, p Point, ox, oy float32, mode hitMode) nodeI
 		}
 	}
 	in := group || e.holds(id, Rect{x, y, n.w, n.h}, p)
+	if covers {
+		if in {
+			return id
+		}
+		return 0
+	}
 	if !in {
 		// Outside its box, what is inside it may reach p, as hitIn finds
 		// it, unless it clips it.

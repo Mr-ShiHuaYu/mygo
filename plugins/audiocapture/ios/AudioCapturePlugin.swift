@@ -8,6 +8,8 @@ final class AudioCapturePlugin: MyGoPlugin {
     private var _activeID: String?
     private var starting = false
     private var preferredBuiltInMic = false
+    /// What the app said of haptics while recording, to put back after.
+    private var allowedHaptics: Bool?
     private var interruption: NSObjectProtocol?
 
     private var activeID: String? {
@@ -98,6 +100,12 @@ final class AudioCapturePlugin: MyGoPlugin {
                let port = session.availableInputs?.first(where: { $0.uid == devID }) {
                 try session.setPreferredInput(port)
             }
+            // A session that records silences haptics and system sounds by
+            // default: the button that records would stop answering.
+            if allowedHaptics == nil {
+                allowedHaptics = session.allowHapticsAndSystemSoundsDuringRecording
+            }
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             if builtIn {
                 guard let input = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else {
@@ -210,6 +218,10 @@ final class AudioCapturePlugin: MyGoPlugin {
             preferredBuiltInMic = false
         }
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if let allowed = allowedHaptics {
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(allowed)
+            allowedHaptics = nil
+        }
     }
 
     private func stop(_ id: String?, emitEnded: Bool) {

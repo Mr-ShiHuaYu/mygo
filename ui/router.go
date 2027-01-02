@@ -1442,6 +1442,11 @@ func (v *routeView) transition(old, pg *routePage, from, to string, swiped float
 			move(pg, out(at(upper, far)), upper)
 		} else {
 			front(old)
+			if kind != PageSlideFade || swiped > 0 {
+				// It shows over the page under it until it is gone: a press
+				// there is not for what nobody sees.
+				e.inertCovers = append(e.inertCovers, old.frame.id)
+			}
 			// From where a gesture left them.
 			s := max(swiped, 0)
 			move(old, at(upper, far*s), out(at(upper, far)))
@@ -1530,8 +1535,7 @@ func (v *routeView) clearTransition() {
 			continue
 		}
 		if i == 0 {
-			e.inertRoots = slices.DeleteFunc(e.inertRoots, func(id nodeID) bool { return id == pg.frame.id })
-			e.hitDirty = true
+			e.uninert(pg.frame.id)
 		}
 		if !pg.frame.Valid() {
 			continue
@@ -1677,8 +1681,7 @@ func (v *routeView) drop(pg *routePage) {
 		e := v.c.e
 		e.setSlideLayer(pg.frame.id, false, false)
 		// Inert while it went, its id is another's once it is gone.
-		e.inertRoots = slices.DeleteFunc(e.inertRoots, func(id nodeID) bool { return id == pg.frame.id })
-		e.hitDirty = true
+		e.uninert(pg.frame.id)
 		e.remove(pg.frame.id)
 	}
 	delete(v.pages, pg.id)

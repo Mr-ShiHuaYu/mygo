@@ -320,6 +320,9 @@ type engine struct {
 	// pressTaken says a gesture took the press, which then clicks
 	// nothing (Draggable).
 	pressTaken bool
+	// pressEscape lets Escape cancel a drag handled by the pressed
+	// element itself, before a dialog or a popover takes it.
+	pressEscape bool
 	// dragAround, set by the first DragAxis, has a mouse's press that
 	// moves go to what drags that way around the element pressed;
 	// pressSettled says the press moved past the slop, which decides it.
@@ -355,6 +358,9 @@ type engine struct {
 	// inertRoots are elements in sight that take neither the pointer nor the
 	// keyboard, as a Router's page going away.
 	inertRoots []nodeID
+	// inertCovers are those of them that still keep the pointer from what
+	// they cover, as a page sliding away over the one it goes back to.
+	inertCovers []nodeID
 	// said are texts for assistive technology to read out, as a Router's
 	// page title, said those the last frame told it.
 	said, saidNow []string

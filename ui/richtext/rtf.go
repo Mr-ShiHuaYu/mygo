@@ -66,13 +66,15 @@ func (r *rtfReader) flush() {
 func (r *rtfReader) emit(s string) {
 	st := &r.state
 	switch {
+	case st.skip:
+		return
 	case st.list:
 		r.marker.WriteString(s)
 		return
 	case st.field == "inst":
 		r.inst += s
 		return
-	case st.skip, st.hide:
+	case st.hide:
 		return
 	}
 	a := st.a
@@ -343,30 +345,54 @@ func (r *rtfReader) skipFallback() {
 	}
 }
 
-// hyperlink returns the URL of a field's instruction, HYPERLINK "url".
+// hyperlink returns the URL of a field's instruction, HYPERLINK "url",
+// with the place in it that \l "name" says, as Word splits a URL with a
+// fragment. Without a URL, \l links to a bookmark of the document.
 func hyperlink(inst string) string {
-	inst = strings.TrimSpace(inst)
-	rest, ok := strings.CutPrefix(inst, "HYPERLINK")
-	if !ok {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(inst), "HYPERLINK")
+	if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '\r' && rest[0] != '\n') {
 		return ""
 	}
-	rest = strings.TrimSpace(rest)
-	// \l "name" links to a bookmark of the document.
-	if after, ok := strings.CutPrefix(rest, "\\l"); ok {
-		if u := hyperlink("HYPERLINK " + strings.TrimSpace(after)); u != "" {
-			return "#" + u
+	var url, place, arg string
+	for rest != "" {
+		arg, rest = fieldArg(rest)
+		switch arg {
+		case "\\l":
+			place, rest = fieldArg(rest)
+		case "\\o", "\\t", "\\*":
+			// A tooltip, the name of a frame, or a format switch (e.g. \* MERGEFORMAT).
+			_, rest = fieldArg(rest)
+		default:
+			if url == "" && !strings.HasPrefix(arg, "\\") {
+				url = arg
+			}
 		}
-		return ""
 	}
-	if strings.HasPrefix(rest, "\"") {
-		if end := strings.Index(rest[1:], "\""); end >= 0 {
-			return rest[1 : end+1]
+	if place != "" && !strings.Contains(url, "#") {
+		url += "#" + place
+	}
+	return url
+}
+
+// fieldArg returns the first argument of a field's instruction, a word or
+// a quoted string, and what follows it.
+func fieldArg(s string) (arg, rest string) {
+	s = strings.TrimSpace(s)
+	if quoted, ok := strings.CutPrefix(s, "\""); ok {
+		for i := 0; i < len(quoted); i++ {
+			if quoted[i] == '\\' && i+1 < len(quoted) {
+				i++
+				continue
+			}
+			if quoted[i] == '"' {
+				return quoted[:i], strings.TrimSpace(quoted[i+1:])
+			}
 		}
 	}
-	if f := strings.Fields(rest); len(f) > 0 {
-		return f[0]
+	if i := strings.IndexAny(s, " \t\r\n"); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i:])
 	}
-	return ""
+	return s, ""
 }
 
 // cp1252 returns the rune of a byte of Windows-1252.

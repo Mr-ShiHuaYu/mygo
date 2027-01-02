@@ -232,11 +232,11 @@ type nodeExt struct {
 	// named says the app gave label (Label, or a Field around the
 	// element), which a text input's placeholder then leaves.
 	named bool
-	// fingerPans says onPointer only selects text, as a Selectable text's
-	// or container's does, chooses a list/table/grid row on press, or opens
-	// a menu button's menu as a mouse presses it: a finger pans over it
-	// rather than following it (touch.go), as before 1.0. Any other handler
-	// given it (OnPointer, Draggable) clears it.
+	// fingerPans says onPointer only selects text, as a TextInput, TextArea,
+	// or Selectable text's or container's does, chooses a list/table/grid
+	// row on press, or opens a menu button's menu as a mouse presses it: a
+	// finger pans over it rather than following it (touch.go), as before
+	// 1.0. Any other handler given it (OnPointer, Draggable) clears it.
 	fingerPans bool
 	// over says its toolbar hid the node, as it did not fit, or the
 	// lines of the text it is in cut it (inline.go), with flagHidden:
@@ -847,7 +847,7 @@ func (e *engine) retire(id nodeID) {
 		e.wake()
 	}
 	if e.pressed == id {
-		e.pressed = 0
+		e.pressed, e.pressEscape = 0, false
 	}
 	if e.spaceHeld == id {
 		e.spaceHeld = 0
@@ -1033,7 +1033,7 @@ func (e *engine) mark(id nodeID, bits uint32) {
 			up &^= dirtyLayout << 16
 			for q := n.parent; q != 0; q = e.nodes[q].parent {
 				qn := &e.nodes[q]
-				if qn.ipass == 0 && qn.hpass == 0 {
+				if qn.flags&flagVirtual != 0 || qn.ipass == 0 && qn.hpass == 0 {
 					break
 				}
 				qn.ipass, qn.hpass, qn.hConst = 0, 0, false
@@ -1084,7 +1084,7 @@ func (e *engine) mark(id nodeID, bits uint32) {
 			}
 			for q := pn.parent; q != 0; q = e.nodes[q].parent {
 				qn := &e.nodes[q]
-				if qn.ipass == 0 && qn.hpass == 0 {
+				if qn.flags&flagVirtual != 0 || qn.ipass == 0 && qn.hpass == 0 {
 					break
 				}
 				qn.ipass, qn.hpass, qn.hConst = 0, 0, false
@@ -1123,7 +1123,7 @@ func (e *engine) mark(id nodeID, bits uint32) {
 			if lay != 0 {
 				for q := pn.parent; q != 0; q = e.nodes[q].parent {
 					qn := &e.nodes[q]
-					if qn.ipass == 0 && qn.hpass == 0 {
+					if qn.flags&flagVirtual != 0 || qn.ipass == 0 && qn.hpass == 0 {
 						break
 					}
 					qn.ipass, qn.hpass, qn.hConst = 0, 0, false
@@ -1156,7 +1156,7 @@ func (e *engine) deferredAround(id nodeID) nodeID {
 		if qn.deferred {
 			return q
 		}
-		if qn.dirty&(dirtyLayout<<16) == 0 {
+		if qn.flags&flagVirtual != 0 || qn.dirty&(dirtyLayout<<16) == 0 {
 			return 0
 		}
 	}

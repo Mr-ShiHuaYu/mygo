@@ -225,6 +225,19 @@ func (e *engine) inertRoot(id nodeID) bool {
 	return len(e.inertRoots) > 0 && slices.Contains(e.inertRoots, id)
 }
 
+// inertCover reports whether id, going (inertRoot), covers what is under it.
+func (e *engine) inertCover(id nodeID) bool {
+	return len(e.inertCovers) > 0 && slices.Contains(e.inertCovers, id)
+}
+
+// uninert ends what inertRoots and inertCovers say of id.
+func (e *engine) uninert(id nodeID) {
+	is := func(o nodeID) bool { return o == id }
+	e.inertRoots = slices.DeleteFunc(e.inertRoots, is)
+	e.inertCovers = slices.DeleteFunc(e.inertCovers, is)
+	e.hitDirty = true
+}
+
 // unread reports whether id is hidden from assistive technology
 // (AccessHidden), or unavailable to it (AccessDisabled).
 func (e *engine) unread(id nodeID) (hidden, disabled bool) {

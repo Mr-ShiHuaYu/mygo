@@ -549,14 +549,15 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 		if t.holds = f.longPressTarget(x, y); t.holds != 0 {
 			f.holdTimer = e.schedule(f.longPressDelay(), f.longPress)
 		}
+		if presses != 0 && e.n(presses).flags&flagTextInput != 0 && (!f.follows(presses) || f.overScroller(x, y)) {
+			// A text input waits for the finger to lift: its press moves the
+			// caret and takes the focus, for which a phone shows its
+			// keyboard, and a finger may rest before it pans or scrolls.
+			t.waiting = true
+			return true
+		}
 		if f.overScroller(x, y) {
 			t.waiting = true
-			if f.scrollsItself(presses) {
-				// An editor waits for the finger to lift: its press moves the
-				// caret and takes the focus, for which a phone shows its
-				// keyboard, and a finger may rest before it scrolls.
-				return true
-			}
 			f.pressTimer = e.schedule(pressDelay, func() {
 				f.pressTimer = nil
 				if t.down && t.waiting {
@@ -658,7 +659,7 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 				t.taker = d
 				return false
 			}
-			if f.dragsPress(axis) {
+			if f.dragsPress(axis, toward) {
 				t.taker = e.pressed
 				return false
 			}
@@ -702,7 +703,7 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			// It ends the press without a click, and the menu shows over
 			// what it chose.
 			t.lx, t.ly = x, y
-			f.cancelPress()
+			f.cancelPressAt(Point{x, y})
 			f.touchSurface(func(s platform.TouchSurface) { s.HideMagnifier() })
 			if e.focused != 0 {
 				f.wordChosen(e.focused)
@@ -882,7 +883,6 @@ func (f *fingers) cancel() {
 	}
 	if was.selecting {
 		// The selection stays as the finger left it.
-		f.t.lx, f.t.ly = was.lx, was.ly
 		f.touchSurface(func(s platform.TouchSurface) { s.HideMagnifier() })
 	}
 	if !was.waiting {
@@ -906,16 +906,16 @@ func (f *fingers) releaseCaught(was *touchPan) {
 // element given OnPointer does. A text that only selects does not: a
 // finger pans over it, and held on it chooses a word, as before 1.0.
 //
-// Nor does an editor that scrolls what it draws itself (scrollsItself), or
-// what says where it follows one (DragWhere, which dragsWhere asks as the
-// finger lands), unless it says which way its OnPointer does (DragAxis).
+// Nor does a text input or editor (flagTextInput), or what says where it
+// follows one (DragWhere, which dragsWhere asks as the finger lands),
+// unless it says which way its OnPointer does (DragAxis).
 func (f *fingers) follows(id nodeID) bool {
 	xe := f.e.ext[id]
 	if xe == nil || xe.more.onPointer == nil || xe.fingerPans {
 		return false
 	}
 	t := xe.more.touch
-	return t != nil && t.drags != 0 || !f.scrollsItself(id) && (t == nil || t.dragWhere == nil)
+	return t != nil && t.drags != 0 || f.e.n(id).flags&flagTextInput == 0 && (t == nil || t.dragWhere == nil)
 }
 
 // pressedAt returns the element that a finger pressing at x, y presses, as
@@ -1145,13 +1145,18 @@ func lsqSlope(t, x []float64) (float64, bool) {
 	return b1 / d, true
 }
 
-// dragsPress reports whether the pressed element takes a finger drag along axis.
-func (f *fingers) dragsPress(axis panAxes) bool {
+// dragsPress reports whether the pressed element takes a finger drag along
+// axis, toward its start or its end (dragAlong). What scrolls that way inside
+// it comes first, whether the finger moved at once or rested until it pressed.
+func (f *fingers) dragsPress(axis panAxes, toward float32) bool {
 	p := f.e.pressed
-	if p == 0 {
+	if p == 0 || !f.drags(p, f.t.x0, f.t.y0, axis) {
 		return false
 	}
-	return f.drags(p, f.t.x0, f.t.y0, axis)
+	if t := f.e.ext[p].more.touch; t == nil || t.drags == 0 {
+		return true
+	}
+	return f.dragAlong(f.t.x0, f.t.y0, axis, toward) == p
 }
 
 // drags reports whether id takes a finger drag along axis rather than panning:
@@ -1320,12 +1325,17 @@ func (f *fingers) pressOn(id nodeID) {
 }
 
 // cancelPress ends the press of a finger that pans, without a click.
-func (f *fingers) cancelPress() {
+// What is pressed hears it where the finger last was for it: it follows the
+// finger nowhere on the way, as to where the finger went down.
+func (f *fingers) cancelPress() { f.cancelPressAt(f.e.pointer) }
+
+// cancelPressAt is cancelPress with the finger at p.
+func (f *fingers) cancelPressAt(p Point) {
 	e := f.e
 	// Nor does the focus move, even where it pressed nothing.
 	e.liftFocus.on = false
 	if e.pressed != 0 {
-		e.pointerUp(Point{f.t.lx, f.t.ly}, 0, true, e.mods)
+		e.pointerUp(p, 0, true, e.mods)
 	} else if e.gesture != nil {
 		// What drags is not pressed anymore, or takes no presses.
 		e.gesture.release(e.pointer, true)

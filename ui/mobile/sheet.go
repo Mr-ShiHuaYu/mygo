@@ -125,6 +125,13 @@ func Sheet(open *ui.Signal[bool], o SheetOptions, content func()) {
 		ds, t := detents(), tall()
 		return (t - ds[min(i, len(ds)-1)]) / t * 100
 	}
+	lowest := func() float32 {
+		low := float32(0)
+		for i := range detents() {
+			low = max(low, rest(i))
+		}
+		return low
+	}
 	dismiss := func() {
 		if !o.NoDismiss {
 			open.Set(false)
@@ -198,6 +205,47 @@ func Sheet(open *ui.Signal[bool], o SheetOptions, content func()) {
 						open.Set(false)
 					}
 				}
+				// hidden is how much of the panel's end is below the window,
+				// in percent of its height, where it rests or as it goes
+				// among its detents: the content ends above it. Not past the
+				// lowest detent, going away, where the content goes along.
+				// A sheet of one detent, or one that goes away, lays out
+				// nothing for it.
+				hidden := ui.NewAnimated(ui.Untrack(func() float32 { return rest(0) }), settleTransition().Animation)
+				type endState struct {
+					to       float32
+					dragging bool
+					closed   bool
+				}
+				ends := func() endState {
+					i := detent.Get()
+					if i == closed {
+						return endState{closed: true}
+					}
+					to := rest(i)
+					if h := ui.Untrack(panel.Bounds).H; h > 0 {
+						to += d.at.Get() / h * 100
+					}
+					return endState{
+						to:       max(0, min(to, lowest())),
+						dragging: d.dragging.Get(),
+					}
+				}
+				ui.Watch(ends, func(e, prev endState) {
+					switch {
+					case e.closed:
+						hidden.Stop()
+					case e.dragging:
+						hidden.Jump(e.to)
+					default:
+						if prev.dragging {
+							// Match panel's Transition, which drops drag
+							// velocity when d.transition() switches from nil.
+							hidden.Stop()
+						}
+						hidden.Set(e.to)
+					}
+				})
 				panel.Children(func() {
 					// Its color goes on a window down from its middle, past
 					// its round corners: pulled up past its last detent,
@@ -212,8 +260,9 @@ func Sheet(open *ui.Signal[bool], o SheetOptions, content func()) {
 					}
 					// Clear of the home indicator, which it reaches down under.
 					ui.Column().Style(style.Dynamic(func() style.Attr {
-						return style.Of(style.Grow(1), style.Padding(0, 0, safe.Get().Bottom, 0))
+						return style.Of(style.Grow(1), style.MinHeight(0), style.Padding(0, 0, safe.Get().Bottom, 0))
 					})).Children(content)
+					ui.Box().Style(style.NoShrink(true), style.Dynamic(func() style.Attr { return style.Height(style.Percent(hidden.Get())) }))
 				})
 			})
 		})

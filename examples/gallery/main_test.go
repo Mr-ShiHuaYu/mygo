@@ -115,7 +115,7 @@ func TestListPicksAndOpens(t *testing.T) {
 		t.Fatalf("Enter went to %q", got)
 	}
 	g.router.Back()
-	tt.Frame()
+	tt.Advance(time.Second)
 	if err := tt.Click("Filter"); err != nil {
 		t.Fatal(err)
 	}

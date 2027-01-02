@@ -316,7 +316,7 @@ type virtual[T any, K comparable] struct {
 	rows   map[K]*vrow[T, K]
 	byNode map[nodeID]*vrow[T, K]
 	order  []*vrow[T, K]
-	pass  uint32
+	pass   uint32
 	// What the last layout found: the rows in view, the size of the view,
 	// the gap between rows, the height of the content, and whether the
 	// view shows the end.
@@ -1694,8 +1694,24 @@ func (v *virtual[T, K]) layout(full bool) {
 		// measured at, which is not shrunk.
 		const hair = 0.01
 		want := float32(v.content) + t + b
-		if _, fixed := st.Height.Resolve(inf); !fixed && want != n.hh && (want <= n.h+hair || n.hh <= n.h+hair) {
-			e.mark(v.id, dirtyLayout)
+		if _, fixed := st.Height.Resolve(inf); !fixed && want != n.hh {
+			if want <= n.h+hair || n.hh <= n.h+hair {
+				e.mark(v.id, dirtyLayout)
+			} else {
+				// Still shrunk to n.h, so no layout is needed now, but keep
+				// the cached height current for when its parent grows.
+				n.hh = want
+				for q := n.parent; q != 0; q = e.nodes[q].parent {
+					qn := &e.nodes[q]
+					if qn.flags&flagVirtual != 0 || qn.ipass == 0 && qn.hpass == 0 {
+						break
+					}
+					qn.ipass, qn.hpass, qn.hConst = 0, 0, false
+					if e.altHeight != nil {
+						delete(e.altHeight, q)
+					}
+				}
+			}
 		}
 	}
 }
@@ -2159,9 +2175,6 @@ type choice[K comparable] struct {
 	focusSig *reactive.Signal[bool]
 	keyRow   *reactive.Selector[K]
 	led      *reactive.Signal[bool]
-	// onLead, when set, runs when lead updates the cursor row (for list-level
-	// focus-ring syncing without per-row Selector allocations).
-	onLead func()
 }
 
 // peekChosen reports whether the item of key k is chosen, without subscribing.
@@ -2205,10 +2218,10 @@ func (ch *choice[K]) focused(k K) bool {
 		ch.scope.Within(func() {
 			ch.keyRow = reactive.NewSelector[K](ch.sel)
 			if ch.led == nil {
-				ch.led = reactive.NewSignal(ch.ok)
+				ch.led = reactive.NewSignal(ch.ok).OwnedWrite()
 			}
 			if ch.focusSig == nil {
-				ch.focusSig = reactive.NewSignal(ch.hasFocus)
+				ch.focusSig = reactive.NewSignal(ch.hasFocus).OwnedWrite()
 			}
 		})
 	}
@@ -2249,29 +2262,36 @@ func (ch *choice[K]) cursor() (int, bool) {
 	}
 	if ch.miss && k == ch.missed && ch.gen != nil && ch.gen() == ch.missGen {
 		ch.ok = false
+		if ch.led != nil {
+			ch.led.Set(false)
+		}
 		return ch.at, false
 	}
 	// Look for it, near where it was first.
 	from := max(0, min(ch.at, n-1))
-	ch.ok = false
+	found := false
 	for d := range n {
 		if j := from + d; j < n && ch.key(j) == k {
-			ch.at, ch.atKey, ch.ok = j, k, true
+			ch.at, ch.atKey, found = j, k, true
 			break
 		}
 		if j := from - d; d > 0 && j >= 0 && ch.key(j) == k {
-			ch.at, ch.atKey, ch.ok = j, k, true
+			ch.at, ch.atKey, found = j, k, true
 			break
 		}
 		if from+d >= n && from-d < 0 {
 			break
 		}
 	}
-	ch.miss = !ch.ok && ch.gen != nil
+	ch.ok = found
+	if !found && ch.led != nil {
+		ch.led.Set(false)
+	}
+	ch.miss = !found && ch.gen != nil
 	if ch.miss {
 		ch.missed, ch.missGen = k, ch.gen()
 	}
-	return ch.at, ch.ok
+	return ch.at, found
 }
 
 // lead makes item i the one the keys move from, and with pivot the one
@@ -2288,9 +2308,6 @@ func (ch *choice[K]) lead(i int, pivot bool) {
 			ch.dirty = true
 		}
 		ch.sel.Set(k)
-	}
-	if ch.onLead != nil {
-		ch.onLead()
 	}
 	if pivot {
 		ch.setPivot(i)
